@@ -521,54 +521,66 @@ export default function PixelDissolve() {
           </GroupCard>
           </>}
 
+          {/* This card itself stays mounted at all times (CSS-hidden, not unmounted) because the
+              engine wires up #glassTintColor by id once, synchronously, at init — before the
+              user has ever switched into Liquid Glass mode. The sliders below have no such
+              requirement (they're plain React-controlled, pushed into the engine through
+              setGlassRoughness/etc.), and a Base UI Slider that mounts inside a display:none
+              ancestor doesn't come back interactive once revealed — so they're kept fully
+              unmounted until the mode is actually active, same as every other mode-specific
+              control group in this sidebar. */}
           <GroupCard title="Liquid Glass" hidden={renderMode !== 'glass'}>
             <div className="flex gap-2">
               <ColorSwatch id="glassTintColor" defaultValue={glassTint} label="tint" />
             </div>
-            <FieldSlider
-              label="Roughness"
-              value={glassRoughness}
-              display={glassRoughness.toFixed(2)}
-              min={0}
-              max={1}
-              step={0.02}
-              onChange={(v) => { setGlassRoughness(v); engineRef.current?.setGlassRoughness(v); }}
-            />
-            <FieldSlider
-              label="Fresnel (edge) power"
-              value={glassFresnelPower}
-              display={glassFresnelPower.toFixed(2)}
-              min={0.5}
-              max={6}
-              step={0.1}
-              onChange={(v) => { setGlassFresnelPower(v); engineRef.current?.setGlassFresnelPower(v); }}
-            />
-            <FieldSlider
-              label="Specular intensity"
-              value={glassSpecularAmt}
-              display={glassSpecularAmt.toFixed(2)}
-              min={0}
-              max={3}
-              step={0.05}
-              onChange={(v) => { setGlassSpecularAmt(v); engineRef.current?.setGlassSpecularAmt(v); }}
-            />
-            <FieldSlider
-              label="Depth tint"
-              value={glassDepthTint}
-              display={glassDepthTint.toFixed(2)}
-              min={0}
-              max={1}
-              step={0.02}
-              onChange={(v) => { setGlassDepthTint(v); engineRef.current?.setGlassDepthTint(v); }}
-            />
-            <HintDetails summary="About this effect">
-              A stylized real-time glass look — Fresnel-weighted reflection at glancing angles,
-              a tinted transmission color facing the camera, and a soft analytic environment
-              reflection (no actual scene is refracted through the model). Roughness softens
-              both the specular highlight and the reflection; Fresnel power controls how sharply
-              the edge brightening falls off; Depth tint darkens/saturates the facing-camera
-              color to read as more &quot;glass-like&quot; rather than flat-lit.
-            </HintDetails>
+            {renderMode === 'glass' && <>
+              <FieldSlider
+                label="Roughness"
+                value={glassRoughness}
+                display={glassRoughness.toFixed(2)}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => { setGlassRoughness(v); engineRef.current?.setGlassRoughness(v); }}
+              />
+              <FieldSlider
+                label="Fresnel (edge) power"
+                value={glassFresnelPower}
+                display={glassFresnelPower.toFixed(2)}
+                min={0.5}
+                max={6}
+                step={0.1}
+                onChange={(v) => { setGlassFresnelPower(v); engineRef.current?.setGlassFresnelPower(v); }}
+              />
+              <FieldSlider
+                label="Specular intensity"
+                value={glassSpecularAmt}
+                display={glassSpecularAmt.toFixed(2)}
+                min={0}
+                max={3}
+                step={0.05}
+                onChange={(v) => { setGlassSpecularAmt(v); engineRef.current?.setGlassSpecularAmt(v); }}
+              />
+              <FieldSlider
+                label="Depth tint"
+                value={glassDepthTint}
+                display={glassDepthTint.toFixed(2)}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => { setGlassDepthTint(v); engineRef.current?.setGlassDepthTint(v); }}
+              />
+              <HintDetails summary="About this effect">
+                A stylized real-time glass look — Fresnel-weighted reflection at glancing angles,
+                a tinted transmission color facing the camera, and a soft analytic environment
+                reflection (no actual scene is refracted through the model). Roughness softens
+                both the specular highlight and the reflection; Fresnel power controls how sharply
+                the edge brightening falls off; Depth tint darkens/saturates the facing-camera
+                color to read as more &quot;glass-like&quot; rather than flat-lit. The orbit view
+                on the left always shows the plain model — this effect only appears in the output
+                panel on the right.
+              </HintDetails>
+            </>}
           </GroupCard>
 
           <Separator />

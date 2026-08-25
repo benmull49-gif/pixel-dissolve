@@ -960,7 +960,12 @@ export function initPixelDissolveEngine() {
   // lightIntensity / lightContrast are sliders, driven from React state — see the returned
   // controller at the bottom of this function.
 
-  function renderWebGLFrame() {
+  // forceGlass overrides which shader program this particular call uses, independent of the
+  // live renderMode — the orbit viewport (glCanvasVis) always shows the plain lit look, so in
+  // Liquid Glass mode masterLoop renders the glass pass here first (forceGlass=true) just to
+  // capture it for the 2D output panel, then immediately calls this again with forceGlass=false
+  // to put the always-visible orbit canvas back to the unaffected render.
+  function renderWebGLFrame(forceGlass?: boolean) {
     gl.viewport(0, 0, glCanvasVis.width, glCanvasVis.height);
     gl.clearColor(0.024, 0.024, 0.031, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -968,7 +973,7 @@ export function initPixelDissolveEngine() {
     const { proj, view, eye } = computeCameraMatrices();
     const t = hasAnimation && modelAnimDuration > 0 ? animTime % modelAnimDuration : 0;
 
-    const isGlass = renderMode === 'glass';
+    const isGlass = forceGlass !== undefined ? forceGlass : renderMode === 'glass';
     const prog = isGlass ? glProgramGlass : glProgram;
     const uniforms = isGlass ? glUniformsGlass : glUniforms;
     gl.useProgram(prog);
@@ -1074,6 +1079,12 @@ export function initPixelDissolveEngine() {
   // shown, and allocating a new canvas backing store 60 times a second outpaces how fast some
   // browsers reclaim them, which is what made the tab gradually slow down the longer it ran.
   const sampleScratch = document.createElement('canvas');
+
+  // Holds a still copy of the Liquid Glass render each frame — glCanvasVis itself gets
+  // overwritten back to the plain lit look right after (see masterLoop), so render2D() reads
+  // the glass look from here instead of from the live WebGL canvas.
+  const glassScratch = document.createElement('canvas');
+  const glassScratchCtx = glassScratch.getContext('2d')!;
 
   function sampleImageToMask(src, c, r, mode) {
     sampleScratch.width = c; sampleScratch.height = r;
@@ -1513,7 +1524,7 @@ export function initPixelDissolveEngine() {
     // two-panel layout (interactive orbit view + result) without needing a different UI shape.
     if (renderMode === 'glass') {
       ctx.clearRect(0,0,CW,CH);
-      ctx.drawImage(glCanvasVis, 0, 0, CW, CH);
+      ctx.drawImage(glassScratch, 0, 0, CW, CH);
       document.getElementById('statusText')!.textContent = 'liquid glass' + (glOk ? '' : ' · WebGL unavailable');
       return;
     }
@@ -1543,15 +1554,23 @@ export function initPixelDissolveEngine() {
 
     if (sourceMode === '3d' && glOk) {
       if (animPlaying) animTime += dt;
-      // One render covers both purposes — what's shown and what gets sampled for the halftone
-      // grid are pixel-identical, so a second full re-render here was pure waste. That waste
-      // used to be one extra draw call; now that a multi-part model issues one draw call per
-      // part, doubling it doubled real per-frame cost, which is what made animation playback
-      // noticeably laggy.
-      renderWebGLFrame();
-      // Sampling into the halftone grid is only meaningful in Pixel Dissolve mode — Liquid Glass
-      // has nothing that reads externalMask/externalLumGrid, so skip the readback entirely there.
-      if (renderMode === 'pixel') {
+      if (renderMode === 'glass') {
+        // The orbit viewport (glCanvasVis) is always supposed to show the plain, unaffected
+        // lit render — only the second (output) panel reflects Liquid Glass. So render the
+        // glass pass first, grab a still copy of it for render2D() to draw from, then
+        // immediately re-render the plain pass into glCanvasVis to restore what's on screen.
+        renderWebGLFrame(true);
+        glassScratch.width = glCanvasVis.width;
+        glassScratch.height = glCanvasVis.height;
+        glassScratchCtx.drawImage(glCanvasVis, 0, 0);
+        renderWebGLFrame(false);
+      } else {
+        // One render covers both purposes — what's shown and what gets sampled for the
+        // halftone grid are pixel-identical, so a second full re-render here was pure waste.
+        // That waste used to be one extra draw call; now that a multi-part model issues one
+        // draw call per part, doubling it doubled real per-frame cost, which is what made
+        // animation playback noticeably laggy.
+        renderWebGLFrame(false);
         const sampled = sampleLitGrid(glCanvasVis, cols(), rows());
         externalMask = sampled.mask;
         externalLumGrid = sampled.lum;
