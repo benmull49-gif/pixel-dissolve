@@ -22,14 +22,22 @@ import {
 // module-scope guard (not component state) is what actually prevents a second boot.
 let engineBooted = false;
 
-function GroupCard({ title, children }: { title: string; children: React.ReactNode }) {
+function GroupCard({ title, children, hidden }: { title: string; children: React.ReactNode; hidden?: boolean }) {
   return (
     // shrink-0 matters here: shadcn's Card has overflow-hidden built in, and a flex item with
     // non-visible overflow gets an automatic minimum height of 0 — without shrink-0, a sidebar
     // taller than the viewport doesn't scroll, it squashes every card down to fit and clips
     // whatever doesn't fit inside each one's own overflow-hidden. shrink-0 forces cards to stay
     // at their natural height instead, so the sidebar genuinely overflows and scrolls.
-    <Card size="sm" className="shrink-0">
+    //
+    // `hidden` toggles visibility via a class, not conditional rendering (mount/unmount) — a
+    // group the engine wires up an element inside of (a color input, a button) needs that
+    // element to exist in the DOM the moment the engine initializes, which happens once, up
+    // front, before the user has had any chance to switch into whatever mode reveals it.
+    // Unmounting it entirely broke exactly that: the color picker inside "Liquid Glass" didn't
+    // exist yet while still in the default Pixel Dissolve mode, and the engine's unguarded
+    // getElementById(...)! for it threw before the rest of setup ever ran.
+    <Card size="sm" className={`shrink-0${hidden ? ' hidden' : ''}`}>
       <CardHeader>
         <CardTitle className="font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
@@ -513,57 +521,55 @@ export default function PixelDissolve() {
           </GroupCard>
           </>}
 
-          {renderMode === 'glass' && (
-            <GroupCard title="Liquid Glass">
-              <div className="flex gap-2">
-                <ColorSwatch id="glassTintColor" defaultValue={glassTint} label="tint" />
-              </div>
-              <FieldSlider
-                label="Roughness"
-                value={glassRoughness}
-                display={glassRoughness.toFixed(2)}
-                min={0}
-                max={1}
-                step={0.02}
-                onChange={(v) => { setGlassRoughness(v); engineRef.current?.setGlassRoughness(v); }}
-              />
-              <FieldSlider
-                label="Fresnel (edge) power"
-                value={glassFresnelPower}
-                display={glassFresnelPower.toFixed(2)}
-                min={0.5}
-                max={6}
-                step={0.1}
-                onChange={(v) => { setGlassFresnelPower(v); engineRef.current?.setGlassFresnelPower(v); }}
-              />
-              <FieldSlider
-                label="Specular intensity"
-                value={glassSpecularAmt}
-                display={glassSpecularAmt.toFixed(2)}
-                min={0}
-                max={3}
-                step={0.05}
-                onChange={(v) => { setGlassSpecularAmt(v); engineRef.current?.setGlassSpecularAmt(v); }}
-              />
-              <FieldSlider
-                label="Depth tint"
-                value={glassDepthTint}
-                display={glassDepthTint.toFixed(2)}
-                min={0}
-                max={1}
-                step={0.02}
-                onChange={(v) => { setGlassDepthTint(v); engineRef.current?.setGlassDepthTint(v); }}
-              />
-              <HintDetails summary="About this effect">
-                A stylized real-time glass look — Fresnel-weighted reflection at glancing angles,
-                a tinted transmission color facing the camera, and a soft analytic environment
-                reflection (no actual scene is refracted through the model). Roughness softens
-                both the specular highlight and the reflection; Fresnel power controls how sharply
-                the edge brightening falls off; Depth tint darkens/saturates the facing-camera
-                color to read as more &quot;glass-like&quot; rather than flat-lit.
-              </HintDetails>
-            </GroupCard>
-          )}
+          <GroupCard title="Liquid Glass" hidden={renderMode !== 'glass'}>
+            <div className="flex gap-2">
+              <ColorSwatch id="glassTintColor" defaultValue={glassTint} label="tint" />
+            </div>
+            <FieldSlider
+              label="Roughness"
+              value={glassRoughness}
+              display={glassRoughness.toFixed(2)}
+              min={0}
+              max={1}
+              step={0.02}
+              onChange={(v) => { setGlassRoughness(v); engineRef.current?.setGlassRoughness(v); }}
+            />
+            <FieldSlider
+              label="Fresnel (edge) power"
+              value={glassFresnelPower}
+              display={glassFresnelPower.toFixed(2)}
+              min={0.5}
+              max={6}
+              step={0.1}
+              onChange={(v) => { setGlassFresnelPower(v); engineRef.current?.setGlassFresnelPower(v); }}
+            />
+            <FieldSlider
+              label="Specular intensity"
+              value={glassSpecularAmt}
+              display={glassSpecularAmt.toFixed(2)}
+              min={0}
+              max={3}
+              step={0.05}
+              onChange={(v) => { setGlassSpecularAmt(v); engineRef.current?.setGlassSpecularAmt(v); }}
+            />
+            <FieldSlider
+              label="Depth tint"
+              value={glassDepthTint}
+              display={glassDepthTint.toFixed(2)}
+              min={0}
+              max={1}
+              step={0.02}
+              onChange={(v) => { setGlassDepthTint(v); engineRef.current?.setGlassDepthTint(v); }}
+            />
+            <HintDetails summary="About this effect">
+              A stylized real-time glass look — Fresnel-weighted reflection at glancing angles,
+              a tinted transmission color facing the camera, and a soft analytic environment
+              reflection (no actual scene is refracted through the model). Roughness softens
+              both the specular highlight and the reflection; Fresnel power controls how sharply
+              the edge brightening falls off; Depth tint darkens/saturates the facing-camera
+              color to read as more &quot;glass-like&quot; rather than flat-lit.
+            </HintDetails>
+          </GroupCard>
 
           <Separator />
         </aside>

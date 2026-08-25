@@ -13,6 +13,14 @@
 // it wires up global (`window`) event listeners and starts its own requestAnimationFrame
 // loop with no teardown, so the calling component is responsible for guarding against
 // React StrictMode's double-invoke in development (see PixelDissolve.tsx).
+//
+// `document.getElementById(id)?.addEventListener(...)` — the `?.`, not `!.`, is deliberate
+// throughout this file. This whole function runs synchronously top-to-bottom on mount; if any
+// one element is missing (e.g. it only mounts once a certain mode/state is active — see
+// GroupCard's `hidden` prop in PixelDissolve.tsx for the pattern that avoids that), an
+// unguarded `!.` throws right there and none of the wiring after it — buttons, sliders, the
+// render loop itself — ever runs either. `?.` degrades to "that one control silently doesn't
+// do anything" instead of "the whole app is dead," which is what actually happened once already.
 import JSZip from 'jszip';
 
 export function initPixelDissolveEngine() {
@@ -21,12 +29,12 @@ export function initPixelDissolveEngine() {
   const CW = canvas.width, CH = canvas.height;
 
   let bodyColor = '#ffffff';
-  document.getElementById('bodyCol')!.addEventListener('input', (e) => { bodyColor = (e.target as HTMLInputElement).value; });
+  document.getElementById('bodyCol')?.addEventListener('input', (e) => { bodyColor = (e.target as HTMLInputElement).value; });
 
   let asciiColor = '#ffffff';
   let asciiColorMode = 'accent'; // 'accent' = same accent/body system as other cells | 'fixed' = asciiColor
-  document.getElementById('asciiColor')!.addEventListener('input', (e) => { asciiColor = (e.target as HTMLInputElement).value; });
-  document.getElementById('asciiColorModeBtn')!.addEventListener('click', (e) => {
+  document.getElementById('asciiColor')?.addEventListener('input', (e) => { asciiColor = (e.target as HTMLInputElement).value; });
+  document.getElementById('asciiColorModeBtn')?.addEventListener('click', (e) => {
     asciiColorMode = asciiColorMode === 'accent' ? 'fixed' : 'accent';
     const t = e.target as HTMLElement;
     t.textContent = asciiColorMode === 'accent' ? 'Accent colors' : 'Fixed color';
@@ -56,7 +64,7 @@ export function initPixelDissolveEngine() {
   let glassFresnelPower = 2.5;
   let glassSpecularAmt = 1.2;
   let glassDepthTint = 0.6;
-  document.getElementById('glassTintColor')!.addEventListener('input', (e) => { glassTint = (e.target as HTMLInputElement).value; });
+  document.getElementById('glassTintColor')?.addEventListener('input', (e) => { glassTint = (e.target as HTMLInputElement).value; });
   function hexToRgb01(hex: string): [number, number, number] {
     const n = parseInt(hex.replace('#', ''), 16);
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
@@ -473,7 +481,7 @@ export function initPixelDissolveEngine() {
     const parts = [{ nodeIndex: -1, localTriPos: raw, parentMatrix: IDENTITY4, localMatrix: IDENTITY4, anim: null }];
     return { parts, normalizeMatrix };
   }
-  document.getElementById('objInput')!.addEventListener('change', (e) => {
+  document.getElementById('objInput')?.addEventListener('change', (e) => {
     const file = (e.target as HTMLInputElement).files[0];
     if (!file || !glOk) return;
     const reader = new FileReader();
@@ -848,7 +856,7 @@ export function initPixelDissolveEngine() {
     if (text) { el.textContent = text; (el as HTMLElement).style.display = 'block'; }
     else { el.textContent = ''; (el as HTMLElement).style.display = 'none'; }
   }
-  document.getElementById('glbInput')!.addEventListener('change', (e) => {
+  document.getElementById('glbInput')?.addEventListener('change', (e) => {
     const file = (e.target as HTMLInputElement).files[0];
     if (!file || !glOk) return;
     setGlbWarning(null);
@@ -880,7 +888,7 @@ export function initPixelDissolveEngine() {
     };
     reader.readAsArrayBuffer(file);
   });
-  document.getElementById('animPlayBtn')!.addEventListener('click', (e) => {
+  document.getElementById('animPlayBtn')?.addEventListener('click', (e) => {
     animPlaying = !animPlaying;
     const t = e.target as HTMLElement;
     t.textContent = animPlaying ? '⏸ Pause animation' : '▶ Play animation';
@@ -1028,8 +1036,8 @@ export function initPixelDissolveEngine() {
   let externalMask = null;
   let externalLumGrid = null;
 
-  document.getElementById('src3d')!.addEventListener('click', () => setSource('3d'));
-  document.getElementById('srcImage')!.addEventListener('click', () => setSource('image'));
+  document.getElementById('src3d')?.addEventListener('click', () => setSource('3d'));
+  document.getElementById('srcImage')?.addEventListener('click', () => setSource('image'));
 
   function setSource(mode) {
     sourceMode = mode;
@@ -1040,7 +1048,7 @@ export function initPixelDissolveEngine() {
     if (mode === '3d' && !glOk) externalMask = null;
   }
 
-  document.getElementById('pngInput')!.addEventListener('change', (e) => {
+  document.getElementById('pngInput')?.addEventListener('change', (e) => {
     const file = (e.target as HTMLInputElement).files[0]; if (!file) return;
     const img = new Image();
     img.onload = () => { externalMask = sampleImageToMask(img, cols(), rows(), 'alpha'); setSource('image'); };
@@ -1305,12 +1313,12 @@ export function initPixelDissolveEngine() {
   // (sliders) are driven from React state — see the returned controller at the bottom of
   // this function. Colors stay native <input type="color">, wired below as before.
   ['glitchColor0', 'glitchColor1', 'glitchColor2'].forEach((id, idx) => {
-    document.getElementById(id)!.addEventListener('input', (e) => {
+    document.getElementById(id)?.addEventListener('input', (e) => {
       glitchColors[idx] = (e.target as HTMLInputElement).value;
       glitchContentDirty = true; // reflect the new color immediately rather than next burst
     });
   });
-  document.getElementById('glitchReseedBtn')!.addEventListener('click', () => {
+  document.getElementById('glitchReseedBtn')?.addEventListener('click', () => {
     glitchEnabled = true;
     (document.getElementById('glitchEnabled') as HTMLInputElement).checked = true;
     glitchBands = generateGlitchBands();
