@@ -122,6 +122,12 @@ export default function PixelDissolve() {
   const [dustAmt, setDustAmt] = useState(0.3);
   const [asciiAmt, setAsciiAmt] = useState(0.25);
   const [asciiSize, setAsciiSize] = useState(1.0);
+  const [renderMode, setRenderModeState] = useState<'pixel' | 'glass'>('pixel');
+  const [glassTint] = useState('#8f7cf5');
+  const [glassRoughness, setGlassRoughness] = useState(0.4);
+  const [glassFresnelPower, setGlassFresnelPower] = useState(2.5);
+  const [glassSpecularAmt, setGlassSpecularAmt] = useState(1.2);
+  const [glassDepthTint, setGlassDepthTint] = useState(0.6);
 
   useEffect(() => {
     if (engineBooted) return;
@@ -168,13 +174,32 @@ export default function PixelDissolve() {
           <div className="relative min-h-0 overflow-hidden rounded-2xl border border-border bg-card p-2 shadow-sm ring-1 ring-foreground/5 dark:ring-foreground/10">
             <canvas id="cv" width={700} height={700} className="h-full w-full rounded-lg bg-[#060608] object-contain" />
             <div className="pointer-events-none absolute inset-x-4 top-4 rounded-md bg-black/50 px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-white/80 backdrop-blur-sm">
-              2D — live pixel-dissolve output
+              2D — {renderMode === 'glass' ? 'live liquid glass output' : 'live pixel-dissolve output'}
             </div>
           </div>
         </div>
 
         {/* Right: controls — independently scrollable, fills the remaining viewport height */}
         <aside className="flex w-full shrink-0 flex-col gap-3 overflow-y-auto lg:h-full lg:w-[380px]">
+          <GroupCard title="Mode">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant={renderMode === 'pixel' ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => { setRenderModeState('pixel'); engineRef.current?.setRenderMode('pixel'); }}
+              >
+                Pixel Dissolve
+              </Button>
+              <Button
+                variant={renderMode === 'glass' ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => { setRenderModeState('glass'); engineRef.current?.setRenderMode('glass'); }}
+              >
+                Liquid Glass
+              </Button>
+            </div>
+          </GroupCard>
+
           <GroupCard title="Lighting">
             <FieldSlider
               label="Light intensity"
@@ -287,6 +312,7 @@ export default function PixelDissolve() {
             </div>
           </GroupCard>
 
+          {renderMode === 'pixel' && <>
           <GroupCard title="Halftone">
             <FieldSlider
               label="Resolution"
@@ -485,6 +511,59 @@ export default function PixelDissolve() {
               <ColorSwatch id="bodyCol" defaultValue="#ffffff" label="body" />
             </div>
           </GroupCard>
+          </>}
+
+          {renderMode === 'glass' && (
+            <GroupCard title="Liquid Glass">
+              <div className="flex gap-2">
+                <ColorSwatch id="glassTintColor" defaultValue={glassTint} label="tint" />
+              </div>
+              <FieldSlider
+                label="Roughness"
+                value={glassRoughness}
+                display={glassRoughness.toFixed(2)}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => { setGlassRoughness(v); engineRef.current?.setGlassRoughness(v); }}
+              />
+              <FieldSlider
+                label="Fresnel (edge) power"
+                value={glassFresnelPower}
+                display={glassFresnelPower.toFixed(2)}
+                min={0.5}
+                max={6}
+                step={0.1}
+                onChange={(v) => { setGlassFresnelPower(v); engineRef.current?.setGlassFresnelPower(v); }}
+              />
+              <FieldSlider
+                label="Specular intensity"
+                value={glassSpecularAmt}
+                display={glassSpecularAmt.toFixed(2)}
+                min={0}
+                max={3}
+                step={0.05}
+                onChange={(v) => { setGlassSpecularAmt(v); engineRef.current?.setGlassSpecularAmt(v); }}
+              />
+              <FieldSlider
+                label="Depth tint"
+                value={glassDepthTint}
+                display={glassDepthTint.toFixed(2)}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) => { setGlassDepthTint(v); engineRef.current?.setGlassDepthTint(v); }}
+              />
+              <HintDetails summary="About this effect">
+                A stylized real-time glass look — Fresnel-weighted reflection at glancing angles,
+                a tinted transmission color facing the camera, and a soft analytic environment
+                reflection (no actual scene is refracted through the model). Roughness softens
+                both the specular highlight and the reflection; Fresnel power controls how sharply
+                the edge brightening falls off; Depth tint darkens/saturates the facing-camera
+                color to read as more &quot;glass-like&quot; rather than flat-lit.
+              </HintDetails>
+            </GroupCard>
+          )}
 
           <Separator />
         </aside>

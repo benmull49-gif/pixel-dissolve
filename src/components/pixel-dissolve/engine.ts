@@ -44,8 +44,23 @@ export function initPixelDissolveEngine() {
   // ================= WebGL: minimal, no external libs =================
   const glCanvasVis = document.getElementById('glCanvasVis') as HTMLCanvasElement;
   let gl = null, glProgram = null, glUniforms: any = {};
+  let glProgramGlass = null, glUniformsGlass: any = {};
   let glOk = false;
   const IDENTITY4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+
+  // ---- render mode: 'pixel' = the halftone dissolve effect, 'glass' = the stylized glass
+  // material shader — mutually exclusive top-level looks, switched via the returned controller.
+  let renderMode: 'pixel' | 'glass' = 'pixel';
+  let glassTint = '#8f7cf5';
+  let glassRoughness = 0.4;
+  let glassFresnelPower = 2.5;
+  let glassSpecularAmt = 1.2;
+  let glassDepthTint = 0.6;
+  document.getElementById('glassTintColor')!.addEventListener('input', (e) => { glassTint = (e.target as HTMLInputElement).value; });
+  function hexToRgb01(hex: string): [number, number, number] {
+    const n = parseInt(hex.replace('#', ''), 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
 
   function m4Multiply(a, b) {
     const out = new Float32Array(16);
@@ -260,6 +275,62 @@ export function initPixelDissolveEngine() {
       glUniforms.uEyePos = gl.getUniformLocation(glProgram, 'uEyePos');
       glUniforms.uLightIntensity = gl.getUniformLocation(glProgram, 'uLightIntensity');
       glUniforms.uLightContrast = gl.getUniformLocation(glProgram, 'uLightContrast');
+
+      // ---- Liquid Glass mode: a stylized real-time "glass" material, not a literal ray-traced
+      // one — there's no scene to actually refract behind the object, so this leans on the same
+      // cheats real-time glass/car-paint shaders have always used: a Fresnel term blending
+      // between a "transmission" tint (facing the camera, like light passing through the
+      // material) and a fake analytic environment reflection (glancing angles, like light
+      // bouncing off the surface), plus a tight specular highlight for the glossy streaks. No
+      // texture/cubemap involved — the "environment" is a small analytic function of the
+      // reflection direction (bright zenith, dark nadir, a soft key-light hotspot).
+      const glassFsSrc = `
+        precision highp float;
+        varying vec3 vNormal;
+        varying vec3 vWorldPos;
+        uniform vec3 uTintColor;
+        uniform vec3 uLightDir;
+        uniform vec3 uEyePos;
+        uniform float uRoughness;
+        uniform float uFresnelPower;
+        uniform float uSpecularAmt;
+        uniform float uDepthTint;
+
+        vec3 fakeEnv(vec3 dir, float roughness) {
+          float up = dir.z * 0.5 + 0.5;
+          vec3 sky = mix(vec3(0.05, 0.05, 0.09), vec3(1.0, 0.98, 0.96), pow(clamp(up, 0.0, 1.0), 0.6));
+          float hotspot = pow(max(dot(dir, normalize(uLightDir)), 0.0), mix(4.0, 40.0, 1.0 - roughness));
+          sky += hotspot * 1.6;
+          return sky;
+        }
+
+        void main() {
+          vec3 n = normalize(vNormal);
+          vec3 viewDir = normalize(uEyePos - vWorldPos);
+          vec3 reflectDir = reflect(-viewDir, n);
+
+          float fresnel = clamp(pow(1.0 - max(dot(n, viewDir), 0.0), uFresnelPower), 0.0, 1.0);
+          vec3 env = fakeEnv(reflectDir, uRoughness);
+
+          vec3 halfDir = normalize(normalize(uLightDir) + viewDir);
+          float spec = pow(max(dot(n, halfDir), 0.0), mix(8.0, 140.0, 1.0 - uRoughness)) * uSpecularAmt;
+
+          vec3 transmit = uTintColor * mix(1.0, 0.15, uDepthTint);
+          vec3 color = mix(transmit, env, fresnel) + spec;
+          color = mix(color, color * uTintColor * 1.3, 0.25);
+
+          gl_FragColor = vec4(color, 1.0);
+        }`;
+      glProgramGlass = compileProgram(vsSrc, glassFsSrc);
+      glUniformsGlass.uMVP = gl.getUniformLocation(glProgramGlass, 'uMVP');
+      glUniformsGlass.uModel = gl.getUniformLocation(glProgramGlass, 'uModel');
+      glUniformsGlass.uTintColor = gl.getUniformLocation(glProgramGlass, 'uTintColor');
+      glUniformsGlass.uLightDir = gl.getUniformLocation(glProgramGlass, 'uLightDir');
+      glUniformsGlass.uEyePos = gl.getUniformLocation(glProgramGlass, 'uEyePos');
+      glUniformsGlass.uRoughness = gl.getUniformLocation(glProgramGlass, 'uRoughness');
+      glUniformsGlass.uFresnelPower = gl.getUniformLocation(glProgramGlass, 'uFresnelPower');
+      glUniformsGlass.uSpecularAmt = gl.getUniformLocation(glProgramGlass, 'uSpecularAmt');
+      glUniformsGlass.uDepthTint = gl.getUniformLocation(glProgramGlass, 'uDepthTint');
 
       flowerVertsCache = buildFlowerVertices();
       loadModelParts(
@@ -875,17 +946,31 @@ export function initPixelDissolveEngine() {
     const { proj, view, eye } = computeCameraMatrices();
     const t = hasAnimation && modelAnimDuration > 0 ? animTime % modelAnimDuration : 0;
 
-    gl.useProgram(glProgram);
-    const loc = gl.getAttribLocation(glProgram, 'aPos');
-    const nloc = gl.getAttribLocation(glProgram, 'aNormal');
+    const isGlass = renderMode === 'glass';
+    const prog = isGlass ? glProgramGlass : glProgram;
+    const uniforms = isGlass ? glUniformsGlass : glUniforms;
+    gl.useProgram(prog);
+    const loc = gl.getAttribLocation(prog, 'aPos');
+    const nloc = gl.getAttribLocation(prog, 'aNormal');
     gl.enableVertexAttribArray(loc);
     gl.enableVertexAttribArray(nloc);
-    gl.uniform3f(glUniforms.uBaseColor, 0.66, 0.58, 0.82);
-    gl.uniform3f(glUniforms.uLightDir, 0.5, -0.6, 0.9);
-    gl.uniform3f(glUniforms.uFillDir, -0.45, 0.5, -0.35);
-    gl.uniform3f(glUniforms.uEyePos, eye[0], eye[1], eye[2]);
-    gl.uniform1f(glUniforms.uLightIntensity, lightIntensity);
-    gl.uniform1f(glUniforms.uLightContrast, lightContrast);
+    if (isGlass) {
+      const [tr, tg, tb] = hexToRgb01(glassTint);
+      gl.uniform3f(uniforms.uTintColor, tr, tg, tb);
+      gl.uniform3f(uniforms.uLightDir, 0.5, -0.6, 0.9);
+      gl.uniform3f(uniforms.uEyePos, eye[0], eye[1], eye[2]);
+      gl.uniform1f(uniforms.uRoughness, glassRoughness);
+      gl.uniform1f(uniforms.uFresnelPower, glassFresnelPower);
+      gl.uniform1f(uniforms.uSpecularAmt, glassSpecularAmt);
+      gl.uniform1f(uniforms.uDepthTint, glassDepthTint);
+    } else {
+      gl.uniform3f(uniforms.uBaseColor, 0.66, 0.58, 0.82);
+      gl.uniform3f(uniforms.uLightDir, 0.5, -0.6, 0.9);
+      gl.uniform3f(uniforms.uFillDir, -0.45, 0.5, -0.35);
+      gl.uniform3f(uniforms.uEyePos, eye[0], eye[1], eye[2]);
+      gl.uniform1f(uniforms.uLightIntensity, lightIntensity);
+      gl.uniform1f(uniforms.uLightContrast, lightContrast);
+    }
 
     // Each part supplies its own local-or-animated transform, composed with its place in the
     // scene graph and the model's shared recenter/scale — a static part and an animated part
@@ -923,8 +1008,8 @@ export function initPixelDissolveEngine() {
       gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, part.normalBuf);
       gl.vertexAttribPointer(nloc, 3, gl.FLOAT, false, 0, 0);
-      gl.uniformMatrix4fv(glUniforms.uMVP, false, mvp);
-      gl.uniformMatrix4fv(glUniforms.uModel, false, model);
+      gl.uniformMatrix4fv(uniforms.uMVP, false, mvp);
+      gl.uniformMatrix4fv(uniforms.uModel, false, model);
       gl.drawArrays(gl.TRIANGLES, 0, part.vertCount);
     }
   }
@@ -1401,6 +1486,15 @@ export function initPixelDissolveEngine() {
   }
 
   function render2D() {
+    // Liquid Glass mode has no grid/cell reconstruction step at all — the WebGL canvas already
+    // *is* the final look, so the 2D output canvas just mirrors it, matching the halftone mode's
+    // two-panel layout (interactive orbit view + result) without needing a different UI shape.
+    if (renderMode === 'glass') {
+      ctx.clearRect(0,0,CW,CH);
+      ctx.drawImage(glCanvasVis, 0, 0, CW, CH);
+      document.getElementById('statusText')!.textContent = 'liquid glass' + (glOk ? '' : ' · WebGL unavailable');
+      return;
+    }
     ctx.clearRect(0,0,CW,CH);
     ctx.fillStyle = '#060608';
     ctx.fillRect(0,0,CW,CH);
@@ -1433,14 +1527,18 @@ export function initPixelDissolveEngine() {
       // part, doubling it doubled real per-frame cost, which is what made animation playback
       // noticeably laggy.
       renderWebGLFrame();
-      const sampled = sampleLitGrid(glCanvasVis, cols(), rows());
-      externalMask = sampled.mask;
-      externalLumGrid = sampled.lum;
+      // Sampling into the halftone grid is only meaningful in Pixel Dissolve mode — Liquid Glass
+      // has nothing that reads externalMask/externalLumGrid, so skip the readback entirely there.
+      if (renderMode === 'pixel') {
+        const sampled = sampleLitGrid(glCanvasVis, cols(), rows());
+        externalMask = sampled.mask;
+        externalLumGrid = sampled.lum;
+      }
     } else {
       externalLumGrid = null;
     }
 
-    buildGrid();
+    if (renderMode === 'pixel') buildGrid();
     render2D();
     requestAnimationFrame(masterLoop);
   }
@@ -1479,6 +1577,21 @@ export function initPixelDissolveEngine() {
 
   downloadPngBtn.addEventListener('click', () => {
     const exportW = CW * exportScale, exportH = CH * exportScale;
+    if (renderMode === 'glass') {
+      // No grid/transparency step to export here — just re-render the WebGL canvas itself at the
+      // target resolution and capture it directly. Opaque, not alpha PNG: Liquid Glass mode's
+      // WebGL context isn't set up for transparency, unlike the halftone canvas.
+      const origW = glCanvasVis.width, origH = glCanvasVis.height;
+      glCanvasVis.width = exportW; glCanvasVis.height = exportH;
+      renderWebGLFrame();
+      glCanvasVis.toBlob((blob) => {
+        glCanvasVis.width = origW; glCanvasVis.height = origH;
+        renderWebGLFrame();
+        if (!blob) return;
+        downloadBlob(blob, `pixel-dissolve-glass-${exportW}x${exportH}.png`);
+      }, 'image/png');
+      return;
+    }
     const off = document.createElement('canvas');
     off.width = exportW; off.height = exportH;
     const octx = off.getContext('2d')!;
@@ -1519,6 +1632,11 @@ export function initPixelDissolveEngine() {
     const saved = {
       userRotY, animTime, glitchActive, glitchUntil, glitchBands, lastGlitchCheckMs, glitchManualHold,
     };
+    // Liquid Glass mode temporarily resizes glCanvasVis for export resolution — tracked out here
+    // (not just inside the try block) so the finally block below can always restore it, even if
+    // the loop throws (cancellation, an encode error) partway through.
+    let resizedGlCanvas = false;
+    const origGlW = glCanvasVis.width, origGlH = glCanvasVis.height;
 
     try {
       const fps = frameSeqFps, duration = frameSeqDuration;
@@ -1532,12 +1650,15 @@ export function initPixelDissolveEngine() {
       let virtualMs = 0;
       const startMs = performance.now();
 
+      const isGlass = renderMode === 'glass';
       // One reused canvas for the whole export instead of allocating a fresh one per frame —
       // exportW/exportH are fixed for the run, and toBlob() below just snapshots whatever's
-      // currently drawn, so there's no need for a distinct canvas object each iteration.
+      // currently drawn, so there's no need for a distinct canvas object each iteration. Not
+      // needed at all in Liquid Glass mode, which captures glCanvasVis directly instead.
       const off = document.createElement('canvas');
       off.width = exportW; off.height = exportH;
       const octx = off.getContext('2d')!;
+      if (isGlass) { glCanvasVis.width = exportW; glCanvasVis.height = exportH; resizedGlCanvas = true; }
 
       for (let f = 0; f < totalFrames; f++) {
         if (frameSeqCancelRequested) throw new Error('Cancelled.');
@@ -1552,23 +1673,29 @@ export function initPixelDissolveEngine() {
         if (animPlaying && hasAnimation) animTime += dt;
 
         renderWebGLFrame();
-        const sampled = sampleLitGrid(glCanvasVis, cols(), rows());
-        externalMask = sampled.mask;
-        externalLumGrid = sampled.lum;
-        buildGrid();
 
-        octx.clearRect(0, 0, exportW, exportH); // previous frame's content, since the canvas is reused
-        drawCells(octx, exportW, exportH); // no background fill: stays transparent
+        let blob: Blob | null;
+        if (isGlass) {
+          blob = await new Promise((resolve) => glCanvasVis.toBlob(resolve, 'image/png'));
+        } else {
+          const sampled = sampleLitGrid(glCanvasVis, cols(), rows());
+          externalMask = sampled.mask;
+          externalLumGrid = sampled.lum;
+          buildGrid();
 
-        if (glitchEnabled) {
-          virtualMs += dt * 1000;
-          maybeTriggerGlitch(virtualMs);
-          if (glitchActive) drawColorDispersionGlitch(octx, exportW, exportH);
+          octx.clearRect(0, 0, exportW, exportH); // previous frame's content, since the canvas is reused
+          drawCells(octx, exportW, exportH); // no background fill: stays transparent
+
+          if (glitchEnabled) {
+            virtualMs += dt * 1000;
+            maybeTriggerGlitch(virtualMs);
+            if (glitchActive) drawColorDispersionGlitch(octx, exportW, exportH);
+          }
+
+          blob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
         }
-
-        const blob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
         if (!blob) throw new Error(`Frame ${f+1} failed to encode (canvas may be too large for this browser — try a lower PNG resolution).`);
-        zip.file(`frame_${String(f+1).padStart(pad,'0')}.png`, blob as Blob);
+        zip.file(`frame_${String(f+1).padStart(pad,'0')}.png`, blob);
 
         // yield a tick so the tab stays responsive and the progress text actually paints
         await new Promise((r) => setTimeout(r, 0));
@@ -1590,6 +1717,7 @@ export function initPixelDissolveEngine() {
       glitchActive = saved.glitchActive; glitchUntil = saved.glitchUntil;
       glitchBands = saved.glitchBands; lastGlitchCheckMs = saved.lastGlitchCheckMs;
       glitchManualHold = saved.glitchManualHold;
+      if (resizedGlCanvas) { glCanvasVis.width = origGlW; glCanvasVis.height = origGlH; renderWebGLFrame(); }
       exportFramesBtn.textContent = origText;
       exportFramesBtn.disabled = false;
       (frameSeqCancelBtn as HTMLElement).style.display = 'none';
@@ -1626,6 +1754,12 @@ export function initPixelDissolveEngine() {
     setGlitchDuration(v: number) { glitchDuration = v; },
     setGlitchArtifactSize(v: number) { glitchArtifactSize = v; glitchContentDirty = true; },
     setGlitchOrganic(v: number) { glitchOrganic = v; },
+    setRenderMode(v: 'pixel' | 'glass') { renderMode = v; },
+    setGlassTint(v: string) { glassTint = v; },
+    setGlassRoughness(v: number) { glassRoughness = v; },
+    setGlassFresnelPower(v: number) { glassFresnelPower = v; },
+    setGlassSpecularAmt(v: number) { glassSpecularAmt = v; },
+    setGlassDepthTint(v: number) { glassDepthTint = v; },
   };
 }
 
