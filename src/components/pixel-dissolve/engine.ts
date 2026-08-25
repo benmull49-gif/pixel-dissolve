@@ -304,11 +304,17 @@ export function initPixelDissolveEngine() {
         uniform float uSpecularAmt;
         uniform float uDepthTint;
 
+        // Smooth (low roughness) glass keeps a tight, angle-dependent fresnel rim with a sharp
+        // hotspot; frosted (high roughness) glass scatters that same reflection across the whole
+        // surface instead of just the edges — so roughness has to touch the fresnel spread and
+        // the environment's own contrast, not just the hotspot's exponent, or dragging the slider
+        // only moves a few highlight pixels and reads as "doing nothing."
         vec3 fakeEnv(vec3 dir, float roughness) {
           float up = dir.z * 0.5 + 0.5;
-          vec3 sky = mix(vec3(0.05, 0.05, 0.09), vec3(1.0, 0.98, 0.96), pow(clamp(up, 0.0, 1.0), 0.6));
-          float hotspot = pow(max(dot(dir, normalize(uLightDir)), 0.0), mix(4.0, 40.0, 1.0 - roughness));
-          sky += hotspot * 1.6;
+          float gradPow = mix(0.35, 1.4, roughness);
+          vec3 sky = mix(vec3(0.02, 0.02, 0.05), vec3(1.0, 0.99, 0.97), pow(clamp(up, 0.0, 1.0), gradPow));
+          float hotspot = pow(max(dot(dir, normalize(uLightDir)), 0.0), mix(60.0, 3.0, roughness));
+          sky += hotspot * mix(2.4, 1.0, roughness);
           return sky;
         }
 
@@ -317,15 +323,23 @@ export function initPixelDissolveEngine() {
           vec3 viewDir = normalize(uEyePos - vWorldPos);
           vec3 reflectDir = reflect(-viewDir, n);
 
-          float fresnel = clamp(pow(1.0 - max(dot(n, viewDir), 0.0), uFresnelPower), 0.0, 1.0);
+          float rawFresnel = pow(1.0 - max(dot(n, viewDir), 0.0), mix(uFresnelPower, 1.0, uRoughness));
+          // A frosted surface never fully hides its reflection even face-on, so roughness raises
+          // a floor under the fresnel term instead of only sharpening/softening its edge.
+          float fresnel = clamp(mix(rawFresnel, 1.0, uRoughness * 0.45), 0.0, 1.0);
           vec3 env = fakeEnv(reflectDir, uRoughness);
 
           vec3 halfDir = normalize(normalize(uLightDir) + viewDir);
-          float spec = pow(max(dot(n, halfDir), 0.0), mix(8.0, 140.0, 1.0 - uRoughness)) * uSpecularAmt;
+          float specPow = mix(180.0, 10.0, uRoughness);
+          float spec = pow(max(dot(n, halfDir), 0.0), specPow) * uSpecularAmt * 1.8;
+          // A soft, wide sheen on top of the tight specular pinprick so uSpecularAmt visibly
+          // changes a large area of the surface, not just a couple of highlight pixels.
+          float softSheen = pow(max(dot(n, halfDir), 0.0), 2.5) * uSpecularAmt * 0.35;
 
-          vec3 transmit = uTintColor * mix(1.0, 0.15, uDepthTint);
-          vec3 color = mix(transmit, env, fresnel) + spec;
-          color = mix(color, color * uTintColor * 1.3, 0.25);
+          vec3 transmit = mix(uTintColor, uTintColor * 0.1, uDepthTint);
+          vec3 color = mix(transmit, env, fresnel);
+          color += spec + softSheen * uTintColor;
+          color = mix(color, color * uTintColor * 1.4, 0.3);
 
           gl_FragColor = vec4(color, 1.0);
         }`;
