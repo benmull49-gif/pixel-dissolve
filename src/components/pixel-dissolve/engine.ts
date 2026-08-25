@@ -304,42 +304,57 @@ export function initPixelDissolveEngine() {
         uniform float uSpecularAmt;
         uniform float uDepthTint;
 
-        // Smooth (low roughness) glass keeps a tight, angle-dependent fresnel rim with a sharp
-        // hotspot; frosted (high roughness) glass scatters that same reflection across the whole
-        // surface instead of just the edges — so roughness has to touch the fresnel spread and
-        // the environment's own contrast, not just the hotspot's exponent, or dragging the slider
-        // only moves a few highlight pixels and reads as "doing nothing."
-        vec3 fakeEnv(vec3 dir, float roughness) {
-          float up = dir.z * 0.5 + 0.5;
-          float gradPow = mix(0.35, 1.4, roughness);
-          vec3 sky = mix(vec3(0.02, 0.02, 0.05), vec3(1.0, 0.99, 0.97), pow(clamp(up, 0.0, 1.0), gradPow));
-          float hotspot = pow(max(dot(dir, normalize(uLightDir)), 0.0), mix(60.0, 3.0, roughness));
-          sky += hotspot * mix(2.4, 1.0, roughness);
-          return sky;
-        }
-
+        // First cut mixed a *grayscale* environment gradient into most of the surface — on a
+        // faceted low-poly mesh, most facets sit at some oblique angle, not dead-on, so fresnel
+        // ran high almost everywhere and the object collapsed to a flat bright-top/dark-bottom
+        // gradient: exactly what ordinary hemisphere/ambient lighting looks like, with no visible
+        // specular hotspot and a rim that was, if anything, darker than the body. Rebuilt around
+        // three things a flat-lit diffuse render structurally cannot produce: (1) a richly tinted
+        // body color that dominates everywhere except close to the silhouette, so the object
+        // always reads as colored glass rather than washed-out gray, (2) a colored (not
+        // grayscale) reflection blended in steeply only near grazing angles, and (3) a bright
+        // additive rim glow plus real specular hotspots layered on top, both scaling hard with
+        // their sliders so the controls are unmistakable.
         void main() {
           vec3 n = normalize(vNormal);
           vec3 viewDir = normalize(uEyePos - vWorldPos);
           vec3 reflectDir = reflect(-viewDir, n);
+          vec3 lightDir = normalize(uLightDir);
+          float ndv = max(dot(n, viewDir), 0.0);
 
-          float rawFresnel = pow(1.0 - max(dot(n, viewDir), 0.0), mix(uFresnelPower, 1.0, uRoughness));
-          // A frosted surface never fully hides its reflection even face-on, so roughness raises
-          // a floor under the fresnel term instead of only sharpening/softening its edge.
-          float fresnel = clamp(mix(rawFresnel, 1.0, uRoughness * 0.45), 0.0, 1.0);
-          vec3 env = fakeEnv(reflectDir, uRoughness);
+          // The glass body itself: depth tint pulls it from the raw tint color toward a much
+          // darker, richer version of the same hue — this is what most of the surface actually
+          // shows, so the slider has real range instead of a barely-visible nudge.
+          vec3 core = mix(uTintColor, uTintColor * 0.22, uDepthTint);
 
-          vec3 halfDir = normalize(normalize(uLightDir) + viewDir);
-          float specPow = mix(180.0, 10.0, uRoughness);
-          float spec = pow(max(dot(n, halfDir), 0.0), specPow) * uSpecularAmt * 1.8;
-          // A soft, wide sheen on top of the tight specular pinprick so uSpecularAmt visibly
-          // changes a large area of the surface, not just a couple of highlight pixels.
-          float softSheen = pow(max(dot(n, halfDir), 0.0), 2.5) * uSpecularAmt * 0.35;
+          // A colored reflection gradient instead of a grayscale one: dim toward the tint's own
+          // shadow color on one side, a warm near-white on the other. Roughness spreads this
+          // gradient out (frosted glass scatters reflections broadly) rather than only touching
+          // a hotspot's sharpness.
+          float up = reflectDir.z * 0.5 + 0.5;
+          vec3 envDark = uTintColor * 0.05;
+          vec3 envBright = mix(vec3(1.0, 0.97, 0.9), uTintColor, 0.25);
+          float envGradPow = mix(0.4, 1.6, uRoughness);
+          vec3 env = mix(envDark, envBright, pow(clamp(up, 0.0, 1.0), envGradPow));
 
-          vec3 transmit = mix(uTintColor, uTintColor * 0.1, uDepthTint);
-          vec3 color = mix(transmit, env, fresnel);
-          color += spec + softSheen * uTintColor;
-          color = mix(color, color * uTintColor * 1.4, 0.3);
+          // How much of the reflection shows through vs. the tinted body — roughness raises a
+          // floor here too, since frosted glass never looks fully "clear" even face-on.
+          float fresnel = pow(1.0 - ndv, mix(uFresnelPower, 1.4, uRoughness));
+          fresnel = clamp(fresnel + uRoughness * 0.25, 0.0, 1.0);
+          vec3 color = mix(core, env, fresnel * 0.85);
+
+          // Bright additive glow right at the silhouette, regardless of which way an edge happens
+          // to face — the one cue ordinary diffuse/ambient shading never produces, so it's what
+          // makes this unmistakably read as glass rather than a matte material.
+          float rim = pow(1.0 - ndv, 3.0) * mix(1.4, 0.6, uRoughness);
+          color += rim * mix(vec3(1.0), uTintColor, 0.3);
+
+          // A tight hard highlight plus a broader soft sheen, both driven hard by uSpecularAmt.
+          vec3 halfDir = normalize(lightDir + viewDir);
+          float ndh = max(dot(n, halfDir), 0.0);
+          float specTight = pow(ndh, mix(20.0, 300.0, 1.0 - uRoughness));
+          float specSoft = pow(ndh, 4.0) * 0.4;
+          color += (specTight * 2.5 + specSoft) * uSpecularAmt;
 
           gl_FragColor = vec4(color, 1.0);
         }`;
