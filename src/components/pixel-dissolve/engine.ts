@@ -108,6 +108,54 @@ export function initPixelDissolveEngine() {
   }
   function rotX(p, a) { const c=Math.cos(a),s=Math.sin(a); return [p[0], p[1]*c - p[2]*s, p[1]*s + p[2]*c]; }
   function rotZ(p, a) { const c=Math.cos(a),s=Math.sin(a); return [p[0]*c - p[1]*s, p[0]*s + p[1]*c, p[2]]; }
+
+  // ---- quaternion camera orbit ----
+  // The orbit camera used to be parameterized as azimuth/elevation angles with elevation
+  // hard-clamped to ±1.45 rad: past that, the eye direction and the fixed world-up vector
+  // passed to m4LookAt become nearly parallel, which is a genuine mathematical singularity
+  // (the view basis degenerates) — the clamp just stopped the drag dead rather than let it
+  // break. A quaternion doesn't have that problem: yaw and pitch are applied as incremental
+  // rotations composed onto the existing orientation (yaw always around world Z, pitch always
+  // around the camera's *own current* right axis), and both the eye offset and the up vector
+  // are derived from that same quaternion — since rotation preserves angles, they stay exactly
+  // perpendicular no matter how far the camera has spun, so the view basis never degenerates
+  // and the object can be orbited all the way over the top and back, continuously, like a
+  // normal 3D program's turntable/trackball view.
+  function qMultiply(a, b) {
+    const ax=a[0],ay=a[1],az=a[2],aw=a[3], bx=b[0],by=b[1],bz=b[2],bw=b[3];
+    return [
+      aw*bx + ax*bw + ay*bz - az*by,
+      aw*by - ax*bz + ay*bw + az*bx,
+      aw*bz + ax*by - ay*bx + az*bw,
+      aw*bw - ax*bx - ay*by - az*bz,
+    ];
+  }
+  function qFromAxisAngle(axis, angle) {
+    const half = angle/2, s = Math.sin(half);
+    return [axis[0]*s, axis[1]*s, axis[2]*s, Math.cos(half)];
+  }
+  function qNormalize(q) {
+    const len = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+    return [q[0]/len, q[1]/len, q[2]/len, q[3]/len];
+  }
+  function qRotateVec(q, v) {
+    const qx=q[0], qy=q[1], qz=q[2], qw=q[3], vx=v[0], vy=v[1], vz=v[2];
+    const tx = 2*(qy*vz - qz*vy), ty = 2*(qz*vx - qx*vz), tz = 2*(qx*vy - qy*vx);
+    return [
+      vx + qw*tx + (qy*tz - qz*ty),
+      vy + qw*ty + (qz*tx - qx*tz),
+      vz + qw*tz + (qx*ty - qy*tx),
+    ];
+  }
+  // Builds the default view by applying the same incremental yaw-then-pitch steps the live
+  // drag handler uses (rather than a separate Euler->quaternion formula), so "reset to
+  // default" always lands in exactly the orientation interactive orbiting would reach.
+  function makeInitialCamQuat() {
+    let q = qFromAxisAngle([0,0,1], 0.626);
+    const right = qRotateVec(q, [1,0,0]);
+    q = qNormalize(qMultiply(qFromAxisAngle(right, 0.167), q));
+    return q;
+  }
   function addV(a,b){return [a[0]+b[0],a[1]+b[1],a[2]+b[2]];}
 
   function buildPetalTris(length, maxWidth, thickness, power, segs) {
@@ -524,7 +572,7 @@ export function initPixelDissolveEngine() {
         animPlaying = false;
         document.getElementById('animHint')!.style.display = 'none';
         setGlbWarning(null);
-        userRotY = 0.626; userRotX = 0.167; userPanX = 0; userPanY = 0; userScale = 1;
+        camQuat = makeInitialCamQuat(); userPanX = 0; userPanY = 0; userScale = 1;
         setSource('3d');
       } catch (err) {
         console.warn('OBJ parse failed:', err);
@@ -869,13 +917,14 @@ export function initPixelDissolveEngine() {
       ? (modelFitRadius / Math.sin(CAMERA_FOV / 2)) * FIT_PADDING
       : 4.5;
     const radius = baseRadius / Math.max(0.15, userScale);
-    const az = userRotY, el = Math.max(-1.45, Math.min(1.45, userRotX));
-    const eye = [
-      target[0] + radius*Math.cos(el)*Math.sin(az),
-      target[1] - radius*Math.cos(el)*Math.cos(az),
-      target[2] + radius*Math.sin(el)
-    ];
-    const view = m4LookAt(eye, target, [0,0,1]);
+    // Both the eye offset and the up vector are derived from the same orbit quaternion (see
+    // the quaternion camera orbit helpers above) — they're guaranteed to stay perpendicular no
+    // matter how the camera has been spun, so this never hits the degenerate-basis case a
+    // fixed up vector eventually would.
+    const eyeOffset = qRotateVec(camQuat, [0, -radius, 0]);
+    const eye = [target[0]+eyeOffset[0], target[1]+eyeOffset[1], target[2]+eyeOffset[2]];
+    const up = qRotateVec(camQuat, [0, 0, 1]);
+    const view = m4LookAt(eye, target, up);
     return { proj, view, eye, target };
   }
 
@@ -906,7 +955,7 @@ export function initPixelDissolveEngine() {
         document.getElementById('animPlayBtn')!.textContent = '▶ Play animation';
         document.getElementById('animPlayBtn')!.classList.remove('active');
         (document.getElementById('animHint') as HTMLElement)!.style.display = hasAnimation ? 'block' : 'none';
-        userRotY = 0.626; userRotX = 0.167; userPanX = 0; userPanY = 0; userScale = 1;
+        camQuat = makeInitialCamQuat(); userPanX = 0; userPanY = 0; userScale = 1;
         setSource('3d');
         setGlbWarning(fileWarnings.concat(warnings).join(' ') || null);
       } catch (err) {
@@ -928,10 +977,9 @@ export function initPixelDissolveEngine() {
   glOk = initWebGL();
 
   // ---- interactive orbit / pan / scale state ----
-  let userRotY = 0.626, userRotX = 0.167, userPanX = 0, userPanY = 0, userScale = 1;
+  let camQuat = makeInitialCamQuat();
+  let userPanX = 0, userPanY = 0, userScale = 1;
   let dragging = null, lastPX = 0, lastPY = 0;
-  const orbitHint = document.getElementById('orbitHint');
-
   function beginDrag(clientX, clientY, isPan) {
     dragging = isPan ? 'pan' : 'orbit';
     lastPX = clientX; lastPY = clientY;
@@ -941,13 +989,16 @@ export function initPixelDissolveEngine() {
     const dx = clientX - lastPX, dy = clientY - lastPY;
     lastPX = clientX; lastPY = clientY;
     if (dragging === 'orbit') {
-      userRotY += dx * 0.01;
-      userRotX = Math.max(-1.45, Math.min(1.45, userRotX + dy * 0.01));
+      // Yaw always turns around the fixed world-up axis (no roll drift); pitch always turns
+      // around the camera's own current right axis, recomputed after the yaw step so both
+      // deltas land correctly within the same frame — see the quaternion camera orbit helpers.
+      camQuat = qNormalize(qMultiply(qFromAxisAngle([0,0,1], dx * 0.01), camQuat));
+      const rightAxis = qRotateVec(camQuat, [1,0,0]);
+      camQuat = qNormalize(qMultiply(qFromAxisAngle(rightAxis, dy * 0.01), camQuat));
     } else {
       userPanX += dx * 0.0026;
       userPanY -= dy * 0.0026;
     }
-    if (orbitHint) orbitHint.textContent = 'rotY ' + userRotY.toFixed(2) + ' rotX ' + userRotX.toFixed(2);
   }
   function endDrag() { dragging = null; }
 
@@ -1686,7 +1737,7 @@ export function initPixelDissolveEngine() {
     // save everything this export is about to drive, so the live view picks back up exactly
     // where it left off once we're done
     const saved = {
-      userRotY, animTime, glitchActive, glitchUntil, glitchBands, lastGlitchCheckMs, glitchManualHold,
+      camQuat: camQuat.slice(), animTime, glitchActive, glitchUntil, glitchBands, lastGlitchCheckMs, glitchManualHold,
     };
     // Liquid Glass mode temporarily resizes glCanvasVis for export resolution — tracked out here
     // (not just inside the try block) so the finally block below can always restore it, even if
@@ -1769,7 +1820,7 @@ export function initPixelDissolveEngine() {
       const cancelled = err && err.message === 'Cancelled.';
       setFrameSeqStatus(cancelled ? 'Cancelled.' : `Failed: ${err && err.message ? err.message : err}`, !cancelled);
     } finally {
-      userRotY = saved.userRotY; animTime = saved.animTime;
+      camQuat = saved.camQuat; animTime = saved.animTime;
       glitchActive = saved.glitchActive; glitchUntil = saved.glitchUntil;
       glitchBands = saved.glitchBands; lastGlitchCheckMs = saved.lastGlitchCheckMs;
       glitchManualHold = saved.glitchManualHold;
