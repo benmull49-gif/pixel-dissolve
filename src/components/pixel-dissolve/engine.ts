@@ -943,28 +943,44 @@ export function initPixelDissolveEngine() {
       fileWarnings.push(`Large file (${(file.size/1024/1024).toFixed(1)}MB) — parsing or playback may be slow.`);
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const { json, bin } = parseGLB(reader.result as ArrayBuffer);
-        const { parts, normalizeMatrix, warnings } = glbToMeshAndAnim(json, bin);
-        loadModelParts(parts, normalizeMatrix);
-        usingCustomModel = true;
-        modelIsGLB = true;
-        animTime = 0;
-        animPlaying = false;
-        document.getElementById('animPlayBtn')!.textContent = '▶ Play animation';
-        document.getElementById('animPlayBtn')!.classList.remove('active');
-        (document.getElementById('animHint') as HTMLElement)!.style.display = hasAnimation ? 'block' : 'none';
-        camQuat = makeInitialCamQuat(); userPanX = 0; userPanY = 0; userScale = 1;
-        setSource('3d');
-        setGlbWarning(fileWarnings.concat(warnings).join(' ') || null);
-      } catch (err) {
-        console.warn('GLB parse failed:', err);
-        alert('Could not read that .glb file: ' + err.message);
-        setGlbWarning(null);
-      }
-    };
+    reader.onload = () => applyGLB(reader.result as ArrayBuffer, fileWarnings);
     reader.readAsArrayBuffer(file);
+  });
+  // Shared by the file picker and the built-in preset models served from /public/models.
+  function applyGLB(buf: ArrayBuffer, fileWarnings: string[] = []) {
+    try {
+      const { json, bin } = parseGLB(buf);
+      const { parts, normalizeMatrix, warnings } = glbToMeshAndAnim(json, bin);
+      loadModelParts(parts, normalizeMatrix);
+      usingCustomModel = true;
+      modelIsGLB = true;
+      animTime = 0;
+      animPlaying = false;
+      document.getElementById('animPlayBtn')!.textContent = '▶ Play animation';
+      document.getElementById('animPlayBtn')!.classList.remove('active');
+      (document.getElementById('animHint') as HTMLElement)!.style.display = hasAnimation ? 'block' : 'none';
+      camQuat = makeInitialCamQuat(); userPanX = 0; userPanY = 0; userScale = 1;
+      setSource('3d');
+      setGlbWarning(fileWarnings.concat(warnings).join(' ') || null);
+    } catch (err) {
+      console.warn('GLB parse failed:', err);
+      alert('Could not read that .glb file: ' + err.message);
+      setGlbWarning(null);
+    }
+  }
+  document.querySelectorAll<HTMLElement>('[data-preset-glb]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!glOk) return;
+      setGlbWarning(null);
+      try {
+        const res = await fetch(btn.dataset.presetGlb!);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        applyGLB(await res.arrayBuffer());
+      } catch (err) {
+        console.warn('Preset model load failed:', err);
+        alert('Could not load the preset model: ' + err.message);
+      }
+    });
   });
   document.getElementById('animPlayBtn')?.addEventListener('click', (e) => {
     animPlaying = !animPlaying;

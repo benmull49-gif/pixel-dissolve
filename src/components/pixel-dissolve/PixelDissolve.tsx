@@ -239,6 +239,9 @@ export default function PixelDissolve() {
                 Load GLB
               </Button>
               <input type="file" id="glbInput" accept=".glb" className="hidden" />
+              <Button variant="outline" size="sm" data-preset-glb="/models/christmas-tree.glb">
+                Christmas tree
+              </Button>
             </div>
             <div className="hint hidden flex-col gap-2" id="animHint">
               <div className="flex flex-wrap gap-2">
