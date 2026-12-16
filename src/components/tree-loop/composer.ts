@@ -1,0 +1,180 @@
+// Tree loop: the initMAX PF 2027 "Stromek" composition (Figma · inithelp · section Stromek, first frame, 1435 × 1435)
+// as a seamless animated loop. All drawing happens in the Figma frame's own coordinates (0…1435) and is scaled to the
+// output size, so the layout matches the design exactly:
+//   1. background #020107 + the violet glow (the frame's "Group 624767" ellipses, exported with their blur margin)
+//   2. SNOW behind the tree: a Matrix-style rain of X K * + in Geist Mono columns, the leading end of each chain
+//      brightest, stepping a cell at a time
+//   3. the tree: the Pixel Dissolve export (2100 × 2100, cell size 133) placed exactly as in Figma, twice —
+//      blend Overlay at 100 % and Normal at 39 %
+//   4. BLINKING: lights on the tree's own dot grid flash on and off, a soft band of light runs up the tree once per
+//      loop, and the star pulses
+//   5. the initMAX logo
+// Everything is periodic in the loop length (whole cycles per loop), so the last frame flows into the first.
+
+export type TreeLoopAssets = { glow: HTMLImageElement; logo: HTMLImageElement; tree: HTMLImageElement };
+
+const FRAME = 1435;
+const BG = '#020107';
+// the tree layer in Figma: rectangle (-96, 253, 1628 × 1755), image fill CROP with this transform (fractions of the image)
+const TREE_RECT = { x: -96, y: 253, w: 1628, h: 1755 };
+const TREE_CROP = { u: 0.10798121988773346, v: 0.0003912363026756793, uw: 0.7840375304222107, vh: 0.8450704216957092 };
+const IMG = 2100, CELLS = 133;                     // the Pixel Dissolve export: 2100 px, grid of 133 columns
+const FOOT = IMG / CELLS;                          // one grid cell in image pixels
+const GRID_Y0 = IMG * 0.02;                        // the engine draws the grid 2 % lower (see drawCells)
+// the glow: Figma group at (-1212, -1067) 3670 × 3959, exported unclipped with its 400 px blur margin
+const GLOW = { x: -1612, y: -1467, w: 4471, h: 4760 };
+const LOGO = { x: 603, y: 109, w: 230, h: 61.41 };
+const RAIN = 'XKXK*+xX*K+';
+const LIGHT_COLORS = ['#ffffff', '#ffffff', '#f2ecff', '#d9ccff', '#b9a6ff', '#ffc8ef'];
+
+export const MONO = 'TreeMono';
+
+export async function loadTreeLoopAssets(base = '/tree-loop/'): Promise<TreeLoopAssets> {
+  const load = (src: string) => new Promise<HTMLImageElement>((res, rej) => {
+    const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('image ' + src)); i.src = base + src;
+  });
+  const face = new FontFace(MONO, `url(${base}geist-mono-latin.woff2)`, { weight: '100 900' });
+  document.fonts.add(await face.load());
+  const [glow, logo, tree] = await Promise.all([load('glow.webp'), load('initmax-logo.svg'), load('tree.png')]);
+  return { glow, logo, tree };
+}
+
+// deterministic randomness, so every render of the loop is identical
+function mulberry(seed: number) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const hash = (a: number, b: number, c: number) => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return s - Math.floor(s); };
+
+/** image px → frame px */
+const sx = TREE_RECT.w / (TREE_CROP.uw * IMG), sy = TREE_RECT.h / (TREE_CROP.vh * IMG);
+const toFrame = (ix: number, iy: number) => [TREE_RECT.x + (ix - TREE_CROP.u * IMG) * sx, TREE_RECT.y + (iy - TREE_CROP.v * IMG) * sy];
+
+export type TreeLoopOptions = { lights?: number; snow?: number; seed?: number };
+
+export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
+  const nLights = opt.lights ?? 150, snowDensity = opt.snow ?? 0.34, rnd = mulberry(opt.seed ?? 2027);
+
+  // ── the tree's alpha, to find where its dots are ──
+  const probe = document.createElement('canvas'); probe.width = probe.height = IMG;
+  const pg = probe.getContext('2d', { willReadFrequently: true })!; pg.drawImage(A.tree, 0, 0);
+  const alpha = pg.getImageData(0, 0, IMG, IMG).data;
+  const aAt = (x: number, y: number) => alpha[(Math.round(y) * IMG + Math.round(x)) * 4 + 3];
+  let top = -1, topX = IMG / 2, bottom = 0;
+  for (let y = 0; y < IMG && top < 0; y++) for (let x = 0; x < IMG; x += 2) if (alpha[(y * IMG + x) * 4 + 3] > 200) { top = y; topX = x; break; }
+  for (let y = IMG - 1; y > 0 && !bottom; y--) for (let x = 0; x < IMG; x += 2) if (alpha[(y * IMG + x) * 4 + 3] > 200) { bottom = y; break; }
+  // the star: the alpha-weighted centre of the top of the tree
+  let starX = 0, starY = 0, wsum = 0;
+  for (let y = top; y < top + 200; y += 2) for (let x = topX - 220; x < topX + 220; x += 2) {
+    const w = aAt(x, y) ** 2; starX += x * w; starY += y * w; wsum += w;
+  }
+  starX /= Math.max(1, wsum); starY /= Math.max(1, wsum);
+
+  // ── the lights: grid cells well inside the tree (below the star) ──
+  const cand: [number, number][] = [];
+  for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) {
+    const x = (i + 0.5) * FOOT, y = j * FOOT + GRID_Y0 + FOOT / 2;
+    if (y < top + 230 || y > bottom - 20) continue;
+    if (aAt(x, y) > 235 && aAt(x - FOOT, y) > 120 && aAt(x + FOOT, y) > 120) cand.push([x, y]);
+  }
+  const lights = Array.from({ length: Math.min(nLights, cand.length) }, () => {
+    const [x, y] = cand.splice(Math.floor(rnd() * cand.length), 1)[0];
+    const [fx, fy] = toFrame(x, y);
+    return { x: fx, y: fy, k: 1 + Math.floor(rnd() * 3), ph: rnd(), size: 0.65 + rnd() * 0.45, col: LIGHT_COLORS[Math.floor(rnd() * LIGHT_COLORS.length)] };
+  });
+  const [starFX, starFY] = toFrame(starX, starY);
+  const cellF = FOOT * sx;                            // one grid cell in frame px (≈ 12.3)
+
+  // glow sprites, one per colour
+  const sprites = new Map<string, HTMLCanvasElement>();
+  for (const col of new Set([...LIGHT_COLORS, '#ffffff'])) {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!;
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.1, col); gr.addColorStop(0.28, col + '88'); gr.addColorStop(0.6, col + '22'); gr.addColorStop(1, col + '00');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128); sprites.set(col, c);
+  }
+
+  // ── the snow: drops in a fixed column grid; each wraps a whole number of times per loop ──
+  const FS = 19, LH = FS * 1.3;
+  const meas = document.createElement('canvas').getContext('2d')!; meas.font = `300 ${FS}px ${MONO}`;
+  const CW = meas.measureText('M').width;
+  const COLS = Math.ceil(FRAME / CW), ROWS = Math.ceil(FRAME / LH);
+  const drops = Array.from({ length: Math.round(COLS * snowDensity * 2.2) }, () => ({
+    c: Math.floor(rnd() * COLS), len: 6 + Math.floor(rnd() * 16), k: 1 + Math.floor(rnd() * 3), ph: rnd(), seed: Math.floor(rnd() * 997),
+  }));
+
+  // where the snow may show: behind the tree it only glimmers through, and it keeps clear of the logo
+  const MQ = 4, MS = Math.ceil(FRAME / MQ), mcv = document.createElement('canvas'); mcv.width = mcv.height = MS;
+  const mg = mcv.getContext('2d', { willReadFrequently: true })!; mg.scale(1 / MQ, 1 / MQ);
+  mg.drawImage(A.tree, TREE_CROP.u * IMG, TREE_CROP.v * IMG, TREE_CROP.uw * IMG, TREE_CROP.vh * IMG, TREE_RECT.x, TREE_RECT.y, TREE_RECT.w, TREE_RECT.h);
+  const mask = mg.getImageData(0, 0, MS, MS).data;
+  const snowVis = (x: number, y: number) => {
+    const a = mask[(Math.min(MS - 1, Math.floor(y / MQ)) * MS + Math.min(MS - 1, Math.floor(x / MQ))) * 4 + 3] / 255;
+    const lx = Math.max(LOGO.x - 40 - x, 0, x - LOGO.x - LOGO.w - 40), ly = Math.max(LOGO.y - 34 - y, 0, y - LOGO.y - LOGO.h - 34);
+    return (1 - 0.85 * a) * Math.min(1, Math.hypot(lx, ly) / 60);
+  };
+
+  // the band of light running up the tree
+  const band = document.createElement('canvas'); band.width = band.height = FRAME; const bg = band.getContext('2d')!;
+  const treeTop = toFrame(0, top)[1], treeBot = toFrame(0, bottom)[1];
+
+  function drawTree(g: CanvasRenderingContext2D) {
+    g.drawImage(A.tree, TREE_CROP.u * IMG, TREE_CROP.v * IMG, TREE_CROP.uw * IMG, TREE_CROP.vh * IMG, TREE_RECT.x, TREE_RECT.y, TREE_RECT.w, TREE_RECT.h);
+  }
+
+  /** draw frame f of a loop of N frames into g, at size × size px */
+  function draw(g: CanvasRenderingContext2D, size: number, f: number, N: number) {
+    const t = f / N, TAU = Math.PI * 2;
+    g.save(); g.setTransform(size / FRAME, 0, 0, size / FRAME, 0, 0);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.shadowBlur = 0;
+    g.fillStyle = BG; g.fillRect(0, 0, FRAME, FRAME);
+    g.drawImage(A.glow, GLOW.x, GLOW.y, GLOW.w, GLOW.h);
+
+    // 2. snow
+    g.textBaseline = 'middle';
+    const step = Math.floor(f / 3);                 // trail glyphs change every 3 frames
+    for (const d of drops) {
+      const span = ROWS + d.len, head = Math.floor((((d.ph + d.k * t) % 1) * span)) - 1;
+      for (let s = d.len - 1; s >= 0; s--) {
+        const r = head - s; if (r < 0 || r >= ROWS) continue;
+        const a = s === 0 ? 1 : Math.pow(1 - s / d.len, 1.5) * 0.75;
+        const ch = RAIN[Math.floor(hash(d.c, r, s === 0 ? f + d.seed : step + d.seed) * RAIN.length)];
+        const x = d.c * CW, y = (r + 0.5) * LH, vis = snowVis(x + CW / 2, y); if (vis < 0.03) continue;
+        if (s === 0) { g.font = `700 ${FS}px ${MONO}`; g.fillStyle = '#ffffff'; g.globalAlpha = vis; g.shadowColor = '#c9b8ff'; g.shadowBlur = 14; }
+        else { g.font = `400 ${FS}px ${MONO}`; g.fillStyle = a > 0.5 ? '#e8dcff' : '#a48bff'; g.globalAlpha = a * vis; g.shadowBlur = 0; }
+        g.fillText(ch, x, y);
+      }
+    }
+    g.shadowBlur = 0; g.globalAlpha = 1;
+
+    // 3. the tree, as in Figma
+    g.globalCompositeOperation = 'overlay'; drawTree(g);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 0.39; drawTree(g); g.globalAlpha = 1;
+
+    // 4a. a band of light runs up the tree, once per loop (fully off the tree at t = 0 and 1)
+    const bh = 260, by = treeBot + bh - t * (treeBot - treeTop + 2 * bh);
+    bg.globalCompositeOperation = 'source-over'; bg.clearRect(0, 0, FRAME, FRAME); drawTree(bg);
+    const lg = bg.createLinearGradient(0, by - bh, 0, by + bh);
+    lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(0.5, 'rgba(0,0,0,1)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
+    bg.globalCompositeOperation = 'destination-in'; bg.fillStyle = lg; bg.fillRect(0, 0, FRAME, FRAME);
+    g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.32; g.drawImage(band, 0, 0); g.globalAlpha = 1;
+
+    // 4b. blinking lights on the dot grid
+    for (const L of lights) {
+      const b = Math.pow(Math.max(0, Math.sin(TAU * (L.k * t + L.ph))), 3);
+      if (b < 0.02) continue;
+      const r = cellF * (2.6 + 4.6 * b) * L.size;
+      g.globalAlpha = Math.min(1, b * 1.1); g.drawImage(sprites.get(L.col)!, L.x - r, L.y - r, 2 * r, 2 * r);
+    }
+    // 4c. the star pulses (twice per loop)
+    const sp = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(TAU * 2 * t), 2), sr = cellF * 13 * sp;
+    g.globalAlpha = 0.85; g.drawImage(sprites.get('#ffffff')!, starFX - sr, starFY - sr, 2 * sr, 2 * sr);
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+
+    // 5. logo
+    g.drawImage(A.logo, LOGO.x, LOGO.y, LOGO.w, LOGO.h);
+    g.restore();
+  }
+
+  return { draw, lights: lights.length };
+}
