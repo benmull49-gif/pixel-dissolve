@@ -22,9 +22,9 @@ const IMG = 2100, CELLS = 133;                     // the Pixel Dissolve export:
 const FOOT = IMG / CELLS;                          // one grid cell in image pixels
 // the glow: Figma group at (-1212, -1067) 3670 × 3959, exported unclipped with its 400 px blur margin
 const GLOW = { x: -1612, y: -1467, w: 4471, h: 4760 };
-const LOGO = { x: 603, y: 109, w: 230, h: 61.41 };
-// the small PF 2027 at the bottom, as on the client page (Geist Mono, wide letter-spacing, soft lilac)
-const PF = { text: 'PF 2027', cy: 1360, fs: 38, track: 0.34, w: 300, h: 50 };
+// the header, as in Figma (frame "Frame 1716775458"): the logo top left, PF 2027 top right, 80 px from the edges
+const LOGO = { x: 80, y: 80, w: 230, h: 61.41 };
+const PF = { text: 'PF 2027', x: 1227, y: 80, w: 128, h: 42, fs: 32.6, ls: -0.05 };   // Geist Mono Regular, white at 80 %
 const RAIN = 'XKXK*+xX*K+';
 const LIGHT_COLORS = ['#ffffff', '#ffffff', '#f2ecff', '#d9ccff', '#b9a6ff', '#ffc8ef'];
 
@@ -81,8 +81,7 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
     for (let yy = y0 - h; yy <= y0 + h; yy += 2) for (let xx = x0 - h; xx <= x0 + h; xx += 2) { const a = aAt(xx, yy) ** 2; x += xx * a; y += yy * a; w += a; }
     x /= w; y /= w;
     const [fx, fy] = toFrame(x, y);
-    const nearPF = Math.abs(fx - FRAME / 2) < PF.w / 2 + 40 && Math.abs(fy - PF.cy) < PF.h / 2 + 34;
-    if (fx > 8 && fx < FRAME - 8 && fy < FRAME - 8 && !nearPF) cand.push([fx, fy]);
+    if (fx > 8 && fx < FRAME - 8 && fy < FRAME - 8) cand.push([fx, fy]);
   }
   for (let i = cand.length - 1; i > 0; i--) { const k = Math.floor(rnd() * (i + 1)); [cand[i], cand[k]] = [cand[k], cand[i]]; }
   const MIN_D = FOOT * sx * 2.2, picked: [number, number][] = [];
@@ -123,8 +122,8 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
   const snowVis = (x: number, y: number) => {
     const a = mask[(Math.min(MS - 1, Math.floor(y / MQ)) * MS + Math.min(MS - 1, Math.floor(x / MQ))) * 4 + 3] / 255;
     const lx = Math.max(LOGO.x - 40 - x, 0, x - LOGO.x - LOGO.w - 40), ly = Math.max(LOGO.y - 34 - y, 0, y - LOGO.y - LOGO.h - 34);
-    const px = Math.max(Math.abs(x - FRAME / 2) - PF.w / 2 - 30, 0), py = Math.max(Math.abs(y - PF.cy) - PF.h / 2 - 24, 0);
-    return (1 - 0.85 * a) * Math.min(1, Math.hypot(lx, ly) / 60) * Math.min(1, Math.hypot(px, py) / 50);
+    const px = Math.max(PF.x - 40 - x, 0, x - PF.x - PF.w - 40), py = Math.max(PF.y - 34 - y, 0, y - PF.y - PF.h - 34);
+    return (1 - 0.85 * a) * Math.min(1, Math.hypot(lx, ly) / 60) * Math.min(1, Math.hypot(px, py) / 60);
   };
 
   // the band of light running up the tree
@@ -189,16 +188,11 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
     // 5. logo
     g.drawImage(A.logo, LOGO.x, LOGO.y, LOGO.w, LOGO.h);
 
-    // 6. PF 2027 at the bottom (a dark halo keeps it readable over the tree)
-    g.font = `500 ${PF.fs}px ${MONO}`; g.letterSpacing = `${PF.track}em`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const pfX = FRAME / 2 + (PF.track * PF.fs) / 2;           // letter-spacing trails the last glyph: shift to centre the ink
-    const pad = g.createRadialGradient(FRAME / 2, PF.cy, 0, FRAME / 2, PF.cy, PF.w * 0.75);   // a soft dark pad behind the words
-    pad.addColorStop(0, 'rgba(10,5,30,0.72)'); pad.addColorStop(0.55, 'rgba(10,5,30,0.45)'); pad.addColorStop(1, 'rgba(10,5,30,0)');
-    g.save(); g.translate(FRAME / 2, PF.cy); g.scale(1, 0.32); g.translate(-FRAME / 2, -PF.cy);
-    g.fillStyle = pad; g.fillRect(FRAME / 2 - PF.w, PF.cy - PF.w, PF.w * 2, PF.w * 2); g.restore();
-    g.shadowColor = 'rgba(201,184,255,0.55)'; g.shadowBlur = 12; g.fillStyle = '#efe6ff';
-    g.fillText(PF.text, pfX, PF.cy);
-    g.shadowBlur = 0; g.letterSpacing = '0px'; g.textAlign = 'start'; g.textBaseline = 'alphabetic';
+    // 6. PF 2027, top right (the text sits in Figma's auto line box, so centre the font's ascent + descent in it)
+    g.font = `400 ${PF.fs}px ${MONO}`; g.letterSpacing = `${PF.ls * PF.fs}px`; g.textBaseline = 'alphabetic';
+    const fm = g.measureText(PF.text), asc = fm.fontBoundingBoxAscent, desc = fm.fontBoundingBoxDescent;
+    g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillText(PF.text, PF.x, PF.y + (PF.h - asc - desc) / 2 + asc);
+    g.letterSpacing = '0px';
     g.restore();
   }
 
