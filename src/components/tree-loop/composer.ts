@@ -7,7 +7,7 @@
 //   3. the tree: the Pixel Dissolve export (2100 × 2100, cell size 133) placed exactly as in Figma, twice —
 //      blend Overlay at 100 % and Normal at 39 %
 //   4. BLINKING: lights on the tree's own dot grid flash on and off, a soft band of light runs up the tree once per
-//      loop, and the star pulses
+//      loop, and the star glows steadily
 //   5. the initMAX logo
 // Everything is periodic in the loop length (whole cycles per loop), so the last frame flows into the first.
 
@@ -159,6 +159,10 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
     const lg = bg.createLinearGradient(0, by - bh, 0, by + bh);
     lg.addColorStop(0, 'rgba(0,0,0,0)'); lg.addColorStop(0.5, 'rgba(0,0,0,1)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
     bg.globalCompositeOperation = 'destination-in'; bg.fillStyle = lg; bg.fillRect(0, 0, FRAME, FRAME);
+    // keep the band off the star, so the star never brightens
+    const sg = bg.createLinearGradient(0, starFY + 40, 0, starFY + 160);
+    sg.addColorStop(0, 'rgba(0,0,0,1)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+    bg.globalCompositeOperation = 'destination-out'; bg.fillStyle = sg; bg.fillRect(0, 0, FRAME, starFY + 160);
     g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.32; g.drawImage(band, 0, 0); g.globalAlpha = 1;
 
     // 4b. blinking lights on the dot grid
@@ -169,8 +173,8 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
       g.globalAlpha = Math.min(0.9, b); g.drawImage(sprites.get(L.col)!, L.x - r, L.y - r, 2 * r, 2 * r);
       g.fillStyle = '#ffffff'; g.beginPath(); g.arc(L.x, L.y, cellF * 0.3 * L.size * (0.4 + 0.6 * b), 0, Math.PI * 2); g.fill();
     }
-    // 4c. the star pulses (twice per loop)
-    const sp = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(TAU * 2 * t), 2), sr = cellF * 13 * sp;
+    // 4c. the star: a steady glow (only the small lights blink)
+    const sr = cellF * 13 * 0.7;
     g.globalAlpha = 0.85; g.drawImage(sprites.get('#ffffff')!, starFX - sr, starFY - sr, 2 * sr, 2 * sr);
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
 
