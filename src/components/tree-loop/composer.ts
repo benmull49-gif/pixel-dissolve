@@ -53,7 +53,7 @@ const toFrame = (ix: number, iy: number) => [TREE_RECT.x + (ix - TREE_CROP.u * I
 export type TreeLoopOptions = { lights?: number; snow?: number; seed?: number };
 
 export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
-  const nLights = opt.lights ?? 150, snowDensity = opt.snow ?? 0.34, rnd = mulberry(opt.seed ?? 2027);
+  const nLights = opt.lights ?? 420, snowDensity = opt.snow ?? 0.34, rnd = mulberry(opt.seed ?? 2027);
 
   // ── the tree's alpha, to find where its dots are ──
   const probe = document.createElement('canvas'); probe.width = probe.height = IMG;
@@ -75,12 +75,12 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
   for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) {
     const x = (i + 0.5) * FOOT, y = j * FOOT + GRID_Y0 + FOOT / 2;
     if (y < top + 230 || y > bottom - 20) continue;
-    if (aAt(x, y) > 235 && aAt(x - FOOT, y) > 120 && aAt(x + FOOT, y) > 120) cand.push([x, y]);
+    if (aAt(x, y) > 140 && aAt(x - 2 * FOOT, y) > 30 && aAt(x + 2 * FOOT, y) > 30) cand.push([x, y]);   // a dot inside the tree
   }
   const lights = Array.from({ length: Math.min(nLights, cand.length) }, () => {
     const [x, y] = cand.splice(Math.floor(rnd() * cand.length), 1)[0];
     const [fx, fy] = toFrame(x, y);
-    return { x: fx, y: fy, k: 1 + Math.floor(rnd() * 3), ph: rnd(), size: 0.65 + rnd() * 0.45, col: LIGHT_COLORS[Math.floor(rnd() * LIGHT_COLORS.length)] };
+    return { x: fx, y: fy, k: 1 + Math.floor(rnd() * 4), ph: rnd(), size: 0.8 + rnd() * 0.4, col: LIGHT_COLORS[Math.floor(rnd() * LIGHT_COLORS.length)] };
   });
   const [starFX, starFY] = toFrame(starX, starY);
   const cellF = FOOT * sx;                            // one grid cell in frame px (≈ 12.3)
@@ -90,18 +90,20 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
   for (const col of new Set([...LIGHT_COLORS, '#ffffff'])) {
     const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!;
     const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.1, col); gr.addColorStop(0.28, col + '88'); gr.addColorStop(0.6, col + '22'); gr.addColorStop(1, col + '00');
+    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.16, col); gr.addColorStop(0.36, col + '99'); gr.addColorStop(0.68, col + '22'); gr.addColorStop(1, col + '00');
     g.fillStyle = gr; g.fillRect(0, 0, 128, 128); sprites.set(col, c);
   }
 
-  // ── the snow: drops in a fixed column grid; each wraps a whole number of times per loop ──
+  // ── the snow: slow trains of drops in a fixed column grid. In each train the drops repeat every P rows and the
+  // train moves exactly P rows per loop, so the loop is seamless however slowly it falls (≈ 4–8 rows a second) ──
   const FS = 19, LH = FS * 1.3;
   const meas = document.createElement('canvas').getContext('2d')!; meas.font = `300 ${FS}px ${MONO}`;
   const CW = meas.measureText('M').width;
   const COLS = Math.ceil(FRAME / CW), ROWS = Math.ceil(FRAME / LH);
-  const drops = Array.from({ length: Math.round(COLS * snowDensity * 2.2) }, () => ({
-    c: Math.floor(rnd() * COLS), len: 6 + Math.floor(rnd() * 16), k: 1 + Math.floor(rnd() * 3), ph: rnd(), seed: Math.floor(rnd() * 997),
-  }));
+  const drops = Array.from({ length: Math.round(COLS * snowDensity * 1.15) }, () => {
+    const P = 16 + Math.floor(rnd() * 17);
+    return { c: Math.floor(rnd() * COLS), P, len: 4 + Math.floor(rnd() * Math.min(10, P - 6)), ph: rnd(), seed: Math.floor(rnd() * 997) };
+  });
 
   // where the snow may show: behind the tree it only glimmers through, and it keeps clear of the logo
   const MQ = 4, MS = Math.ceil(FRAME / MQ), mcv = document.createElement('canvas'); mcv.width = mcv.height = MS;
@@ -132,13 +134,13 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
 
     // 2. snow
     g.textBaseline = 'middle';
-    const step = Math.floor(f / 3);                 // trail glyphs change every 3 frames
-    for (const d of drops) {
-      const span = ROWS + d.len, head = Math.floor((((d.ph + d.k * t) % 1) * span)) - 1;
+    const step = Math.floor(f / 6);                 // trail glyphs change every 6 frames
+    for (const d of drops) for (let m = -1; m * d.P < ROWS + d.len + d.P; m++) {
+      const head = Math.floor((d.ph + t) * d.P) + m * d.P;
       for (let s = d.len - 1; s >= 0; s--) {
         const r = head - s; if (r < 0 || r >= ROWS) continue;
         const a = s === 0 ? 1 : Math.pow(1 - s / d.len, 1.5) * 0.75;
-        const ch = RAIN[Math.floor(hash(d.c, r, s === 0 ? f + d.seed : step + d.seed) * RAIN.length)];
+        const ch = RAIN[Math.floor(hash(d.c, r, s === 0 ? d.seed + m : step + d.seed) * RAIN.length)];
         const x = d.c * CW, y = (r + 0.5) * LH, vis = snowVis(x + CW / 2, y); if (vis < 0.03) continue;
         if (s === 0) { g.font = `700 ${FS}px ${MONO}`; g.fillStyle = '#ffffff'; g.globalAlpha = vis; g.shadowColor = '#c9b8ff'; g.shadowBlur = 14; }
         else { g.font = `400 ${FS}px ${MONO}`; g.fillStyle = a > 0.5 ? '#e8dcff' : '#a48bff'; g.globalAlpha = a * vis; g.shadowBlur = 0; }
@@ -161,10 +163,11 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
 
     // 4b. blinking lights on the dot grid
     for (const L of lights) {
-      const b = Math.pow(Math.max(0, Math.sin(TAU * (L.k * t + L.ph))), 3);
+      const b = Math.pow(Math.max(0, Math.sin(TAU * (L.k * t + L.ph))), 2);
       if (b < 0.02) continue;
-      const r = cellF * (2.6 + 4.6 * b) * L.size;
-      g.globalAlpha = Math.min(1, b * 1.1); g.drawImage(sprites.get(L.col)!, L.x - r, L.y - r, 2 * r, 2 * r);
+      const r = cellF * (0.5 + 0.7 * b) * L.size;               // a small glow and a crisp core: a sparkle on one dot
+      g.globalAlpha = Math.min(0.9, b); g.drawImage(sprites.get(L.col)!, L.x - r, L.y - r, 2 * r, 2 * r);
+      g.fillStyle = '#ffffff'; g.beginPath(); g.arc(L.x, L.y, cellF * 0.3 * L.size * (0.4 + 0.6 * b), 0, Math.PI * 2); g.fill();
     }
     // 4c. the star pulses (twice per loop)
     const sp = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(TAU * 2 * t), 2), sr = cellF * 13 * sp;

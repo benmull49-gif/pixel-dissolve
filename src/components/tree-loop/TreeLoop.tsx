@@ -62,6 +62,7 @@ export default function TreeLoop() {
         let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         return btoa(s);
       },
+      lights() { return loopRef.current?.lights; },
       drawAt(f: number, n: number) { const c = cvRef.current!; loopRef.current!.draw(c.getContext('2d')!, c.width, f, n); },
     };
   }, []);
