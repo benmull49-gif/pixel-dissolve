@@ -8,7 +8,7 @@
 //      blend Overlay at 100 % and Normal at 39 %
 //   4. BLINKING: lights on the tree's own dot grid flash on and off, a soft band of light runs up the tree once per
 //      loop; the star has no glow of its own
-//   5. the initMAX logo
+//   (no logo or PF 2027: those are added in Figma)
 // Everything is periodic in the loop length (whole cycles per loop), so the last frame flows into the first.
 
 export type TreeLoopAssets = { glow: HTMLImageElement; logo: HTMLImageElement; tree: HTMLImageElement };
@@ -22,7 +22,8 @@ const IMG = 2100, CELLS = 133;                     // the Pixel Dissolve export:
 const FOOT = IMG / CELLS;                          // one grid cell in image pixels
 // the glow: Figma group at (-1212, -1067) 3670 × 3959, exported unclipped with its 400 px blur margin
 const GLOW = { x: -1612, y: -1467, w: 4471, h: 4760 };
-// the header, as in Figma (frame "Frame 1716775458"): the logo top left, PF 2027 top right, 80 px from the edges
+// where the header sits in Figma (frame "Frame 1716775458"): the logo top left, PF 2027 top right, 80 px from the edges.
+// The GIF does not draw them (they are added in Figma); the snow only keeps clear of these places.
 const LOGO = { x: 80, y: 80, w: 230, h: 61.41 };
 const PF = { text: 'PF 2027', x: 1227, y: 80, w: 128, h: 42, fs: 32.6, ls: -0.05 };   // Geist Mono Regular, white at 80 %
 const RAIN = 'XKXK*+xX*K+';
@@ -185,14 +186,7 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
     }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
 
-    // 5. logo
-    g.drawImage(A.logo, LOGO.x, LOGO.y, LOGO.w, LOGO.h);
-
-    // 6. PF 2027, top right (the text sits in Figma's auto line box, so centre the font's ascent + descent in it)
-    g.font = `400 ${PF.fs}px ${MONO}`; g.letterSpacing = `${PF.ls * PF.fs}px`; g.textBaseline = 'alphabetic';
-    const fm = g.measureText(PF.text), asc = fm.fontBoundingBoxAscent, desc = fm.fontBoundingBoxDescent;
-    g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillText(PF.text, PF.x, PF.y + (PF.h - asc - desc) / 2 + asc);
-    g.letterSpacing = '0px';
+    // no logo or PF 2027: they are added in Figma (the snow still keeps clear of their places)
     g.restore();
   }
 
