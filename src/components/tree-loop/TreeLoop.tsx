@@ -63,6 +63,7 @@ export default function TreeLoop() {
         return btoa(s);
       },
       lights() { return loopRef.current?.lights; },
+      lightPos() { return loopRef.current?.lightPos; },
       drawAt(f: number, n: number) { const c = cvRef.current!; loopRef.current!.draw(c.getContext('2d')!, c.width, f, n); },
     };
   }, []);

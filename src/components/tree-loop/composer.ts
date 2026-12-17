@@ -7,7 +7,7 @@
 //   3. the tree: the Pixel Dissolve export (2100 × 2100, cell size 133) placed exactly as in Figma, twice —
 //      blend Overlay at 100 % and Normal at 39 %
 //   4. BLINKING: lights on the tree's own dot grid flash on and off, a soft band of light runs up the tree once per
-//      loop, and the star glows steadily
+//      loop; the star has no glow of its own
 //   5. the initMAX logo
 // Everything is periodic in the loop length (whole cycles per loop), so the last frame flows into the first.
 
@@ -20,10 +20,11 @@ const TREE_RECT = { x: -96, y: 253, w: 1628, h: 1755 };
 const TREE_CROP = { u: 0.10798121988773346, v: 0.0003912363026756793, uw: 0.7840375304222107, vh: 0.8450704216957092 };
 const IMG = 2100, CELLS = 133;                     // the Pixel Dissolve export: 2100 px, grid of 133 columns
 const FOOT = IMG / CELLS;                          // one grid cell in image pixels
-const GRID_Y0 = IMG * 0.02;                        // the engine draws the grid 2 % lower (see drawCells)
 // the glow: Figma group at (-1212, -1067) 3670 × 3959, exported unclipped with its 400 px blur margin
 const GLOW = { x: -1612, y: -1467, w: 4471, h: 4760 };
 const LOGO = { x: 603, y: 109, w: 230, h: 61.41 };
+// the small PF 2027 at the bottom, as on the client page (Geist Mono, wide letter-spacing, soft lilac)
+const PF = { text: 'PF 2027', cy: 1360, fs: 38, track: 0.34, w: 300, h: 50 };
 const RAIN = 'XKXK*+xX*K+';
 const LIGHT_COLORS = ['#ffffff', '#ffffff', '#f2ecff', '#d9ccff', '#b9a6ff', '#ffc8ef'];
 
@@ -53,7 +54,7 @@ const toFrame = (ix: number, iy: number) => [TREE_RECT.x + (ix - TREE_CROP.u * I
 export type TreeLoopOptions = { lights?: number; snow?: number; seed?: number };
 
 export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
-  const nLights = opt.lights ?? 420, snowDensity = opt.snow ?? 0.34, rnd = mulberry(opt.seed ?? 2027);
+  const nLights = opt.lights ?? 900, snowDensity = opt.snow ?? 0.34, rnd = mulberry(opt.seed ?? 2027);
 
   // ── the tree's alpha, to find where its dots are ──
   const probe = document.createElement('canvas'); probe.width = probe.height = IMG;
@@ -70,19 +71,28 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
   }
   starX /= Math.max(1, wsum); starY /= Math.max(1, wsum);
 
-  // ── the lights: grid cells well inside the tree (below the star) ──
+  // ── the lights: dots of the tree below the star that show in the frame, spread evenly over the whole tree
+  // (a light keeps a minimum distance from the others, so they never bunch up) ──
   const cand: [number, number][] = [];
-  for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) {
-    const x = (i + 0.5) * FOOT, y = j * FOOT + GRID_Y0 + FOOT / 2;
-    if (y < top + 230 || y > bottom - 20) continue;
-    if (aAt(x, y) > 140 && aAt(x - 2 * FOOT, y) > 30 && aAt(x + 2 * FOOT, y) > 30) cand.push([x, y]);   // a dot inside the tree
-  }
-  const lights = Array.from({ length: Math.min(nLights, cand.length) }, () => {
-    const [x, y] = cand.splice(Math.floor(rnd() * cand.length), 1)[0];
+  for (let y0 = top + 230; y0 < bottom - 10; y0 += 4) for (let x0 = 4; x0 < IMG - 4; x0 += 4) {
+    if (aAt(x0, y0) < 160) continue;
+    // snap to the centre of the dot it lies on
+    const h = FOOT / 2; let x = 0, y = 0, w = 0;
+    for (let yy = y0 - h; yy <= y0 + h; yy += 2) for (let xx = x0 - h; xx <= x0 + h; xx += 2) { const a = aAt(xx, yy) ** 2; x += xx * a; y += yy * a; w += a; }
+    x /= w; y /= w;
     const [fx, fy] = toFrame(x, y);
-    return { x: fx, y: fy, k: 1 + Math.floor(rnd() * 4), ph: rnd(), size: 0.8 + rnd() * 0.4, col: LIGHT_COLORS[Math.floor(rnd() * LIGHT_COLORS.length)] };
-  });
-  const [starFX, starFY] = toFrame(starX, starY);
+    const nearPF = Math.abs(fx - FRAME / 2) < PF.w / 2 + 40 && Math.abs(fy - PF.cy) < PF.h / 2 + 34;
+    if (fx > 8 && fx < FRAME - 8 && fy < FRAME - 8 && !nearPF) cand.push([fx, fy]);
+  }
+  for (let i = cand.length - 1; i > 0; i--) { const k = Math.floor(rnd() * (i + 1)); [cand[i], cand[k]] = [cand[k], cand[i]]; }
+  const MIN_D = FOOT * sx * 2.2, picked: [number, number][] = [];
+  for (const p of cand) {
+    if (picked.length >= nLights) break;
+    if (picked.every(q => (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 >= MIN_D * MIN_D)) picked.push(p);
+  }
+  const lights = picked.map(([x, y]) =>
+    ({ x, y, k: 1 + Math.floor(rnd() * 4), ph: rnd(), size: 0.8 + rnd() * 0.4, col: LIGHT_COLORS[Math.floor(rnd() * LIGHT_COLORS.length)] }));
+  const starFY = toFrame(starX, starY)[1];
   const cellF = FOOT * sx;                            // one grid cell in frame px (≈ 12.3)
 
   // glow sprites, one per colour
@@ -113,7 +123,8 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
   const snowVis = (x: number, y: number) => {
     const a = mask[(Math.min(MS - 1, Math.floor(y / MQ)) * MS + Math.min(MS - 1, Math.floor(x / MQ))) * 4 + 3] / 255;
     const lx = Math.max(LOGO.x - 40 - x, 0, x - LOGO.x - LOGO.w - 40), ly = Math.max(LOGO.y - 34 - y, 0, y - LOGO.y - LOGO.h - 34);
-    return (1 - 0.85 * a) * Math.min(1, Math.hypot(lx, ly) / 60);
+    const px = Math.max(Math.abs(x - FRAME / 2) - PF.w / 2 - 30, 0), py = Math.max(Math.abs(y - PF.cy) - PF.h / 2 - 24, 0);
+    return (1 - 0.85 * a) * Math.min(1, Math.hypot(lx, ly) / 60) * Math.min(1, Math.hypot(px, py) / 50);
   };
 
   // the band of light running up the tree
@@ -173,15 +184,23 @@ export function createTreeLoop(A: TreeLoopAssets, opt: TreeLoopOptions = {}) {
       g.globalAlpha = Math.min(0.9, b); g.drawImage(sprites.get(L.col)!, L.x - r, L.y - r, 2 * r, 2 * r);
       g.fillStyle = '#ffffff'; g.beginPath(); g.arc(L.x, L.y, cellF * 0.3 * L.size * (0.4 + 0.6 * b), 0, Math.PI * 2); g.fill();
     }
-    // 4c. the star: a steady glow (only the small lights blink)
-    const sr = cellF * 13 * 0.7;
-    g.globalAlpha = 0.85; g.drawImage(sprites.get('#ffffff')!, starFX - sr, starFY - sr, 2 * sr, 2 * sr);
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
 
     // 5. logo
     g.drawImage(A.logo, LOGO.x, LOGO.y, LOGO.w, LOGO.h);
+
+    // 6. PF 2027 at the bottom (a dark halo keeps it readable over the tree)
+    g.font = `500 ${PF.fs}px ${MONO}`; g.letterSpacing = `${PF.track}em`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const pfX = FRAME / 2 + (PF.track * PF.fs) / 2;           // letter-spacing trails the last glyph: shift to centre the ink
+    const pad = g.createRadialGradient(FRAME / 2, PF.cy, 0, FRAME / 2, PF.cy, PF.w * 0.75);   // a soft dark pad behind the words
+    pad.addColorStop(0, 'rgba(10,5,30,0.72)'); pad.addColorStop(0.55, 'rgba(10,5,30,0.45)'); pad.addColorStop(1, 'rgba(10,5,30,0)');
+    g.save(); g.translate(FRAME / 2, PF.cy); g.scale(1, 0.32); g.translate(-FRAME / 2, -PF.cy);
+    g.fillStyle = pad; g.fillRect(FRAME / 2 - PF.w, PF.cy - PF.w, PF.w * 2, PF.w * 2); g.restore();
+    g.shadowColor = 'rgba(201,184,255,0.55)'; g.shadowBlur = 12; g.fillStyle = '#efe6ff';
+    g.fillText(PF.text, pfX, PF.cy);
+    g.shadowBlur = 0; g.letterSpacing = '0px'; g.textAlign = 'start'; g.textBaseline = 'alphabetic';
     g.restore();
   }
 
-  return { draw, lights: lights.length };
+  return { draw, lights: lights.length, lightPos: lights.map(l => [Math.round(l.x), Math.round(l.y)]) };
 }
